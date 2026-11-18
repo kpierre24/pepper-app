@@ -1,0 +1,506 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated business owner profile for Renee's Artisanal cloud workspace.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Owner email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Owner display name."
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Business name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Pepper Sauce Product",
+      "description": "An artisanal pepper sauce recipe with cost breakdown, pricing, and shelf inventory.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "flavorProfile": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "heatLevel": {
+          "type": "number"
+        },
+        "bottleSize": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "costBreakdown": {
+          "type": "object"
+        },
+        "productionCost": {
+          "type": "number"
+        },
+        "retailPrice": {
+          "type": "number"
+        },
+        "wholesalePrice": {
+          "type": "number"
+        },
+        "inventoryCount": {
+          "type": "number"
+        },
+        "minStockAlert": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "seasonal", "archived"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["hot_sauce", "extra_hot", "mild_seasoning", "fruit_fusion", "limited_reserve"]
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "sku",
+        "heatLevel",
+        "bottleSize",
+        "costBreakdown",
+        "productionCost",
+        "retailPrice",
+        "wholesalePrice",
+        "inventoryCount",
+        "minStockAlert",
+        "status",
+        "category",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Retail or wholesale customer profile containing contact and delivery PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["retail", "wholesale", "subscriber", "market_stall"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "name", "type", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Customer Order",
+      "description": "Customer order with line items (up to 50), financial totals, and fulfillment status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customerEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "deliveryAddress": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "enum": ["pickup", "local_delivery", "shipping", "market_pickup"]
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "discount": {
+          "type": "number"
+        },
+        "deliveryFee": {
+          "type": "number"
+        },
+        "tax": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "totalProductionCost": {
+          "type": "number"
+        },
+        "totalGrossProfit": {
+          "type": "number"
+        },
+        "profitMarginPercent": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_production", "ready", "fulfilled", "cancelled"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["paid", "pending", "cod"]
+        },
+        "inventoryDeducted": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "fulfilledAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "orderNumber",
+        "customerId",
+        "customerName",
+        "deliveryMethod",
+        "items",
+        "subtotal",
+        "discount",
+        "deliveryFee",
+        "tax",
+        "total",
+        "totalProductionCost",
+        "totalGrossProfit",
+        "profitMarginPercent",
+        "status",
+        "paymentStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProductionBatch": {
+      "title": "Production Batch",
+      "description": "Logged kitchen cooking batch with lot number, bottle yield, and best-by date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "batchCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "quantityCooked": {
+          "type": "number"
+        },
+        "actualBatchCost": {
+          "type": "number"
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "cookedDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bestByDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "productId",
+        "productName",
+        "batchCode",
+        "quantityCooked",
+        "actualBatchCost",
+        "unitCost",
+        "cookedDate",
+        "bestByDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Business Expense",
+      "description": "Non-bottle business overhead expense for calculating true net profit.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "ingredients_bulk",
+            "packaging_labels",
+            "market_fees",
+            "delivery_fuel",
+            "kitchen_utilities",
+            "marketing",
+            "other"
+          ]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "title", "category", "amount", "date", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner profile document isolating each business workspace."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Pepper sauce recipes, costs, and shelf inventory owned by userId."
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer contact profiles (PII) owned by userId."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders and collation records owned by userId."
+    },
+    "/users/{userId}/batches/{batchId}": {
+      "schema": { "$ref": "#/entities/ProductionBatch" },
+      "description": "Kitchen batch cooking logs owned by userId."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Business overhead expense ledger owned by userId."
+    }
+  }
+}

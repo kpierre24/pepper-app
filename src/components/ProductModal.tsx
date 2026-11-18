@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Product, BottleSize, HeatLevel, CostBreakdown } from '../types';
-import { X, Package, DollarSign, Flame, TrendingUp } from 'lucide-react';
+import { X, Package, DollarSign, Flame, TrendingUp, AlertCircle } from 'lucide-react';
 
 export const ProductModal: React.FC = () => {
   const {
@@ -32,6 +32,7 @@ export const ProductModal: React.FC = () => {
   const [wholesalePrice, setWholesalePrice] = useState<number>(16.00);
   const [inventoryCount, setInventoryCount] = useState<number>(24);
   const [minStockAlert, setMinStockAlert] = useState<number>(12);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (editingProduct) {
@@ -87,16 +88,34 @@ export const ProductModal: React.FC = () => {
   const unitProfitWholesale = wholesalePrice - productionCost;
   const wholesaleMarginPct = wholesalePrice > 0 ? (unitProfitWholesale / wholesalePrice) * 100 : 0;
 
+  const getSizeSkuTag = (size: BottleSize): string => {
+    if (size.startsWith('250 ml')) return '250';
+    if (size.startsWith('5 oz')) return '5OZ';
+    if (size.startsWith('10 oz')) return '10OZ';
+    if (size.startsWith('16 oz')) return '16OZ';
+    if (size.startsWith('1 Gallon')) return '1GAL';
+    return '125';
+  };
+
+  const handleBottleSizeChange = (nextSize: BottleSize) => {
+    setBottleSize(nextSize);
+    if (!editingProduct && /^RA-NEW-(125|250|5OZ|10OZ|16OZ|1GAL)$/.test(sku)) {
+      setSku(`RA-NEW-${getSizeSkuTag(nextSize)}`);
+    }
+  };
+
   const handleClose = () => {
+    setFormError(null);
     setIsNewProductModalOpen(false);
     setEditingProduct(null);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
 
     if (!name.trim()) {
-      alert('Please enter a sauce name.');
+      setFormError('Please enter a sauce name.');
       return;
     }
 
@@ -109,8 +128,8 @@ export const ProductModal: React.FC = () => {
     };
 
     const productPayload = {
-      name,
-      sku: sku || `RA-${name.slice(0, 3).toUpperCase()}-125`,
+      name: name.trim(),
+      sku: sku.trim() || `RA-${name.trim().slice(0, 3).toUpperCase()}-${getSizeSkuTag(bottleSize)}`,
       subtitle,
       flavorProfile,
       description,
@@ -163,6 +182,12 @@ export const ProductModal: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto text-xs">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 flex items-center gap-2 font-medium">
+              <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Basics */}
           <div className="space-y-3">
             <h4 className="font-bold uppercase tracking-wider text-stone-500 text-[11px]">
@@ -236,10 +261,11 @@ export const ProductModal: React.FC = () => {
                 <label className="block text-stone-700 font-medium mb-1">Bottle Size</label>
                 <select
                   value={bottleSize}
-                  onChange={(e) => setBottleSize(e.target.value as BottleSize)}
+                  onChange={(e) => handleBottleSizeChange(e.target.value as BottleSize)}
                   className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-medium"
                 >
                   <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz) - Standard</option>
+                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz) - Large</option>
                   <option value="5 oz (148ml)">5 oz (148ml) Woozy</option>
                   <option value="10 oz (296ml)">10 oz (296ml)</option>
                   <option value="16 oz (473ml)">16 oz (Pint)</option>

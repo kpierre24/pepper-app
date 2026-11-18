@@ -15,25 +15,51 @@ import {
   RotateCcw,
   Sparkles,
   TrendingUp,
+  Smartphone,
+  Receipt,
+  Cloud,
+  CloudOff,
+  LogOut,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  LineChart,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
+import { AndroidInstallModal } from './AndroidInstallModal';
+import { ConfirmationModal } from './ConfirmationModal';
 
 export const Header: React.FC = () => {
   const {
     activeTab,
     setActiveTab,
     setIsNewOrderModalOpen,
-    setIsNewProductModalOpen,
-    setIsNewCustomerModalOpen,
     pendingCollation,
     totalStats,
     resetToDefaultData,
     exportDataJSON,
     importDataJSON,
+    user,
+    authLoading,
+    syncStatus,
+    syncError,
+    signInWithGoogle,
+    signOutUser,
+    uploadLocalToCloud,
   } = useApp();
 
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showAndroidGuideModal, setShowAndroidGuideModal] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [toastMessage, setToastMessage] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const totalPendingBottles = pendingCollation.reduce((acc, item) => acc + item.totalBottlesOrdered, 0);
+
+  const showToast = (text: string, isError = false) => {
+    setToastMessage({ text, isError });
+    setTimeout(() => setToastMessage(null), 3500);
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -44,9 +70,9 @@ export const Header: React.FC = () => {
       if (content) {
         const ok = importDataJSON(content);
         if (ok) {
-          alert('Data imported successfully!');
+          showToast('Backup JSON imported successfully.');
         } else {
-          alert('Failed to parse import file. Please ensure it is a valid JSON export.');
+          showToast('Failed to parse import file. Ensure it is valid JSON.', true);
         }
       }
     };
@@ -83,9 +109,24 @@ export const Header: React.FC = () => {
       icon: <Users className="w-4 h-4" />,
     },
     {
+      tab: 'expenses',
+      label: 'Expenses',
+      icon: <Receipt className="w-4 h-4" />,
+    },
+    {
       tab: 'pricing_calc',
       label: 'Batch Cost Simulator',
       icon: <Calculator className="w-4 h-4" />,
+    },
+    {
+      tab: 'forecast',
+      label: 'Income Forecast',
+      icon: <LineChart className="w-4 h-4" />,
+    },
+    {
+      tab: 'cashflow',
+      label: 'Cash Flow (3-Yr)',
+      icon: <FileSpreadsheet className="w-4 h-4" />,
     },
   ];
 
@@ -107,29 +148,33 @@ export const Header: React.FC = () => {
               </span>
             </div>
             <p className="text-xs text-amber-300/80 font-medium hidden sm:block">
-              Order Collation, Production Batching & Profit Intelligence
+              Order Collation, Production Batching &amp; Net Profit Intelligence
             </p>
           </div>
         </div>
 
-        {/* Quick Highlights: Fulfilled Profit & Pending Queue */}
-        <div className="flex items-center gap-2.5 sm:gap-4 text-xs">
+        {/* Quick Highlights & Cloud Sync & Actions */}
+        <div className="flex items-center gap-2 sm:gap-3 text-xs">
           <div className="hidden md:flex items-center gap-2 bg-amber-900/50 border border-amber-700/50 px-3 py-1.5 rounded-lg text-amber-200">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
             <div>
               <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-semibold">
-                Fulfilled Profit
+                Net Profit
               </span>
-              <span className="font-bold text-sm text-emerald-300 font-mono-numbers">
-                ${totalStats.totalProfitFulfilled.toFixed(2)}
+              <span
+                className={`font-bold text-sm font-mono-numbers ${
+                  totalStats.netProfit >= 0 ? 'text-emerald-300' : 'text-red-300'
+                }`}
+              >
+                ${totalStats.netProfit.toFixed(2)}
               </span>
               <span className="text-[10px] text-emerald-400/90 ml-1">
-                ({totalStats.profitMarginFulfilled.toFixed(1)}%)
+                ({totalStats.netMarginPercent.toFixed(1)}%)
               </span>
             </div>
           </div>
 
-          <div className="hidden lg:flex items-center gap-2 bg-amber-900/50 border border-amber-700/50 px-3 py-1.5 rounded-lg text-amber-200">
+          <div className="hidden xl:flex items-center gap-2 bg-amber-900/50 border border-amber-700/50 px-3 py-1.5 rounded-lg text-amber-200">
             <Sparkles className="w-4 h-4 text-amber-400" />
             <div>
               <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-semibold">
@@ -143,6 +188,46 @@ export const Header: React.FC = () => {
               </span>
             </div>
           </div>
+
+          {/* Cloud Sync / Google Auth Button */}
+          {!authLoading &&
+            (user ? (
+              <div
+                className="flex items-center gap-1.5 bg-emerald-950/80 border border-emerald-700/60 text-emerald-200 px-2.5 py-1.5 rounded-lg"
+                title={
+                  syncError
+                    ? syncError
+                    : `Cloud Sync Active (${user.email || user.displayName || 'Signed in'})`
+                }
+              >
+                {syncStatus === 'syncing' ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-300 animate-spin" />
+                ) : syncStatus === 'error' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span className="hidden sm:inline font-semibold max-w-[110px] truncate">
+                  {syncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : syncStatus === 'error'
+                    ? 'Sync Issue'
+                    : user.displayName?.split(' ')[0] || 'Cloud Synced'}
+                </span>
+              </div>
+            ) : (
+              <button
+                onClick={signInWithGoogle}
+                className="flex items-center gap-1.5 bg-amber-900/70 hover:bg-amber-800 text-amber-100 border border-amber-700/60 px-2.5 py-2 rounded-lg font-semibold cursor-pointer transition"
+                title="Sign in with Google to sync orders & inventory across all devices"
+              >
+                <CloudOff className="w-3.5 h-3.5 text-amber-300" />
+                <span className="hidden sm:inline">Cloud Sync</span>
+              </button>
+            ))}
+
+          {/* PWA / Android Install Button */}
+          <PWAInstallButton />
 
           {/* Quick Add Button */}
           <button
@@ -158,21 +243,79 @@ export const Header: React.FC = () => {
             <button
               onClick={() => setShowSettingsMenu(!showSettingsMenu)}
               className="px-2.5 py-2 bg-amber-900/60 hover:bg-amber-800/80 text-amber-200 rounded-lg border border-amber-700/50 text-xs font-medium cursor-pointer"
-              title="Data tools"
+              title="Data & Cloud tools"
             >
               Data ▾
             </button>
             {showSettingsMenu && (
               <div
-                className="absolute right-0 mt-2 w-52 bg-stone-900 border border-amber-900/80 rounded-xl shadow-xl py-2 z-50 text-stone-200 text-xs"
+                className="absolute right-0 mt-2 w-60 bg-stone-900 border border-amber-900/80 rounded-xl shadow-xl py-2 z-50 text-stone-200 text-xs"
                 onMouseLeave={() => setShowSettingsMenu(false)}
               >
+                {user ? (
+                  <>
+                    <div className="px-4 py-2 border-b border-stone-800">
+                      <div className="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">
+                        Cloud Sync Connected
+                      </div>
+                      <div className="text-stone-300 truncate mt-0.5">{user.email}</div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        uploadLocalToCloud();
+                        setShowSettingsMenu(false);
+                        showToast('Workspace synced to Firebase Cloud.');
+                      }}
+                      className="w-full text-left px-4 py-2 hover:bg-amber-950/60 flex items-center gap-2 text-emerald-300 font-medium cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Force Push to Cloud
+                    </button>
+                    <button
+                      onClick={() => {
+                        signOutUser();
+                        setShowSettingsMenu(false);
+                      }}
+                      className="w-full text-left px-4 py-2 hover:bg-amber-950/60 flex items-center gap-2 text-stone-300 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5 text-amber-400" />
+                      Sign Out (Switch to Local)
+                    </button>
+                    <div className="border-t border-stone-800 my-1"></div>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => {
+                        signInWithGoogle();
+                        setShowSettingsMenu(false);
+                      }}
+                      className="w-full text-left px-4 py-2 hover:bg-amber-950/60 flex items-center gap-2 text-emerald-300 font-semibold cursor-pointer"
+                    >
+                      <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                      Sign In with Google (Sync)
+                    </button>
+                    <div className="border-t border-stone-800 my-1"></div>
+                  </>
+                )}
+
+                <button
+                  onClick={() => {
+                    setShowAndroidGuideModal(true);
+                    setShowSettingsMenu(false);
+                  }}
+                  className="w-full text-left px-4 py-2 hover:bg-amber-950/60 flex items-center gap-2 text-amber-300 font-semibold cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+                  Android App &amp; APK Guide
+                </button>
+                <div className="border-t border-stone-800 my-1"></div>
                 <button
                   onClick={() => {
                     exportDataJSON();
                     setShowSettingsMenu(false);
                   }}
-                  className="w-full text-left px-4 py-2 hover:bg-amber-950/60 flex items-center gap-2 text-stone-200"
+                  className="w-full text-left px-4 py-2 hover:bg-amber-950/60 flex items-center gap-2 text-stone-200 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-amber-400" />
                   Export Data (JSON)
@@ -190,10 +333,10 @@ export const Header: React.FC = () => {
                 <div className="border-t border-stone-800 my-1"></div>
                 <button
                   onClick={() => {
-                    resetToDefaultData();
+                    setShowResetConfirm(true);
                     setShowSettingsMenu(false);
                   }}
-                  className="w-full text-left px-4 py-2 hover:bg-red-950/40 text-red-400 flex items-center gap-2"
+                  className="w-full text-left px-4 py-2 hover:bg-red-950/40 text-red-400 flex items-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-red-400" />
                   Reset Demo Data
@@ -203,6 +346,40 @@ export const Header: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AndroidInstallModal
+        isOpen={showAndroidGuideModal}
+        onClose={() => setShowAndroidGuideModal(false)}
+      />
+
+      <ConfirmationModal
+        isOpen={showResetConfirm}
+        title="Reset Workspace to Default Trio?"
+        message="This will restore the 3 core sauces (Ginger Fire, Pineapple Blaze, Coconut Blaze) and initial sample orders, clearing logged batches and expenses."
+        confirmText="Yes, Reset Workspace"
+        cancelText="Cancel"
+        isDestructive={true}
+        onConfirm={() => {
+          resetToDefaultData();
+          setShowResetConfirm(false);
+          showToast('Workspace reset to default Tropical Trio.');
+        }}
+        onCancel={() => setShowResetConfirm(false)}
+      />
+
+      {/* Toast Feedback */}
+      {toastMessage && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2 ${
+            toastMessage.isError
+              ? 'bg-red-950 text-red-100 border-red-700'
+              : 'bg-stone-900 text-amber-100 border-amber-700'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <span>{toastMessage.text}</span>
+        </div>
+      )}
 
       {/* Navigation Bar */}
       <div className="bg-amber-950/90 border-t border-amber-900/50 overflow-x-auto scrollbar-none">

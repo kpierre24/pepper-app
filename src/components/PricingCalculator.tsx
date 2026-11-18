@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { BottleSize } from '../types';
 import {
   Calculator,
   Flame,
@@ -16,6 +17,7 @@ export const PricingCalculator: React.FC = () => {
 
   // Recipe Simulation Parameters
   const [recipeName, setRecipeName] = useState('Tropical Scotch Bonnet Fire');
+  const [bottleSize, setBottleSize] = useState<BottleSize>('125 ml (4.2 fl oz)');
   const [batchBottles, setBatchBottles] = useState<number>(48); // 4 cases of 12
   const [pepperLbs, setPepperLbs] = useState<number>(10); // lbs of fresh Scotch Bonnet peppers
   const [pepperCostPerLb, setPepperCostPerLb] = useState<number>(12.00); // $/lb
@@ -67,14 +69,26 @@ export const PricingCalculator: React.FC = () => {
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   const handleSaveToCatalog = () => {
+    const skuTag = bottleSize.startsWith('250 ml')
+      ? '250'
+      : bottleSize.startsWith('5 oz')
+      ? '5OZ'
+      : bottleSize.startsWith('10 oz')
+      ? '10OZ'
+      : bottleSize.startsWith('16 oz')
+      ? '16OZ'
+      : bottleSize.startsWith('1 Gallon')
+      ? '1GAL'
+      : '125';
+
     addProduct({
       name: recipeName || 'New Artisan Batch',
-      sku: `RA-${recipeName.slice(0, 3).toUpperCase()}-125`,
+      sku: `RA-${recipeName.slice(0, 3).toUpperCase()}-${skuTag}`,
       subtitle: 'Scotch Bonnet Pepper Sauce',
       flavorProfile: 'BOLD • TROPICAL',
-      description: `Artisanal craft batch yielding ${batchBottles} bottles with fresh peppers and spices.`,
+      description: `Artisanal craft batch yielding ${batchBottles} bottles (${bottleSize}) with fresh peppers and spices.`,
       heatLevel: (heatLevel as any) || 3,
-      bottleSize: '125 ml (4.2 fl oz)',
+      bottleSize,
       costBreakdown: {
         peppers: Number(unitPepperCost.toFixed(2)),
         bottleAndCap: Number(bottleUnitCost.toFixed(2)),
@@ -144,7 +158,7 @@ export const PricingCalculator: React.FC = () => {
               1. Recipe & Batch Parameters
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-stone-700 mb-1">Recipe / Sauce Name</label>
                 <input
@@ -153,6 +167,22 @@ export const PricingCalculator: React.FC = () => {
                   onChange={(e) => setRecipeName(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-xl focus:ring-1 focus:ring-amber-500 font-medium"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">Bottle Size</label>
+                <select
+                  value={bottleSize}
+                  onChange={(e) => setBottleSize(e.target.value as BottleSize)}
+                  className="w-full px-3 py-2 text-xs bg-stone-50 border border-stone-300 rounded-xl focus:ring-1 focus:ring-amber-500 font-semibold"
+                >
+                  <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz)</option>
+                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz)</option>
+                  <option value="5 oz (148ml)">5 oz (148ml)</option>
+                  <option value="10 oz (296ml)">10 oz (296ml)</option>
+                  <option value="16 oz (473ml)">16 oz (473ml)</option>
+                  <option value="1 Gallon (3.78L)">1 Gallon (3.78L)</option>
+                </select>
               </div>
 
               <div>
@@ -330,7 +360,7 @@ export const PricingCalculator: React.FC = () => {
                 ${unitProductionCost.toFixed(2)}
               </h3>
               <p className="text-xs text-stone-400">
-                Total unit production cost per 125ml bottle
+                Total unit production cost per {bottleSize} bottle
               </p>
             </div>
 

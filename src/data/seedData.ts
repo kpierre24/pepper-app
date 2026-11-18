@@ -2,6 +2,87 @@ import { Product, Customer, Order } from '../types';
 
 export const ARTISANAL_TRIO_IMAGE = '/assets/aistudio/Renee_s_Tropical_Pepper_Sauce_Trio_51b3ba38.png';
 
+export const OFFERING_250ML_PRODUCTS: Product[] = [
+  {
+    id: 'prod-gf-250',
+    name: 'Ginger Fire',
+    sku: 'RA-GF-250',
+    subtitle: 'Scotch Bonnet Pepper Sauce',
+    flavorProfile: 'BOLD • AROMATIC • FIERY',
+    description: 'Generous 250 ml table & kitchen bottle of fresh aromatic ginger root fused with fiery Trinidad Scotch Bonnet peppers, garlic, and island spices.',
+    heatLevel: 4,
+    bottleSize: '250 ml (8.4 fl oz)',
+    costBreakdown: {
+      peppers: 4.80,
+      bottleAndCap: 2.40,
+      label: 1.10,
+      vinegarAndSpices: 3.10,
+      laborAndOverhead: 2.60,
+    },
+    productionCost: 14.00,
+    retailPrice: 42.00,
+    wholesalePrice: 28.00,
+    inventoryCount: 24,
+    minStockAlert: 8,
+    status: 'active',
+    category: 'hot_sauce',
+    image: ARTISANAL_TRIO_IMAGE,
+    origin: 'Trinidad & Tobago • Est. 2025',
+  },
+  {
+    id: 'prod-pb-250',
+    name: 'Pineapple Blaze',
+    sku: 'RA-PB-250',
+    subtitle: 'Scotch Bonnet Pepper Sauce',
+    flavorProfile: 'SWEET • TANGY • HOT',
+    description: 'Generous 250 ml bottle of ripe golden pineapple puree simmered with hot Scotch Bonnet peppers, fresh lime, and garlic. Vibrant sweet-heat tropical tang.',
+    heatLevel: 3,
+    bottleSize: '250 ml (8.4 fl oz)',
+    costBreakdown: {
+      peppers: 4.60,
+      bottleAndCap: 2.40,
+      label: 1.10,
+      vinegarAndSpices: 3.30,
+      laborAndOverhead: 2.60,
+    },
+    productionCost: 14.00,
+    retailPrice: 42.00,
+    wholesalePrice: 28.00,
+    inventoryCount: 20,
+    minStockAlert: 8,
+    status: 'active',
+    category: 'fruit_fusion',
+    image: ARTISANAL_TRIO_IMAGE,
+    origin: 'Trinidad & Tobago • Est. 2025',
+  },
+  {
+    id: 'prod-cb-250',
+    name: 'Coconut Blaze',
+    sku: 'RA-CB-250',
+    subtitle: 'Scotch Bonnet Pepper Sauce',
+    flavorProfile: 'CREAMY • TROPICAL • SAVOURY',
+    description: 'Generous 250 ml bottle of rich velvety coconut milk and toasted coconut essence balancing sharp Scotch Bonnet heat and savoury herbs.',
+    heatLevel: 3,
+    bottleSize: '250 ml (8.4 fl oz)',
+    costBreakdown: {
+      peppers: 4.40,
+      bottleAndCap: 2.40,
+      label: 1.10,
+      vinegarAndSpices: 3.70,
+      laborAndOverhead: 2.60,
+    },
+    productionCost: 14.20,
+    retailPrice: 42.00,
+    wholesalePrice: 28.00,
+    inventoryCount: 16,
+    minStockAlert: 8,
+    status: 'active',
+    category: 'limited_reserve',
+    image: ARTISANAL_TRIO_IMAGE,
+    origin: 'Trinidad & Tobago • Est. 2025',
+  },
+];
+
 export const INITIAL_PRODUCTS: Product[] = [
   {
     id: 'prod-gf-125',
@@ -81,6 +162,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     image: ARTISANAL_TRIO_IMAGE,
     origin: 'Trinidad & Tobago • Est. 2025',
   },
+  ...OFFERING_250ML_PRODUCTS,
 ];
 
 export const INITIAL_CUSTOMERS: Customer[] = [

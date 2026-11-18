@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp } from '../context/AppContext';
+import { useApp, getOrderBottleCount } from '../context/AppContext';
 import {
   DollarSign,
   TrendingUp,
@@ -7,15 +7,16 @@ import {
   Layers,
   AlertTriangle,
   ArrowRight,
-  Sparkles,
   PieChart,
   CheckCircle2,
   Clock,
   Plus,
   Trash2,
+  Receipt,
 } from 'lucide-react';
 import { ARTISANAL_TRIO_IMAGE } from '../data/seedData';
 import { ConfirmationModal } from './ConfirmationModal';
+import { RevenueOrderTrendChart } from './RevenueOrderTrendChart';
 import { Order } from '../types';
 
 export const DashboardOverview: React.FC = () => {
@@ -66,7 +67,7 @@ export const DashboardOverview: React.FC = () => {
                 <span className="text-xs font-semibold uppercase tracking-wider text-amber-400 bg-amber-950/80 px-2.5 py-0.5 rounded-full border border-amber-700/50">
                   Trinidad & Tobago • Est. 2025
                 </span>
-                <span className="text-xs text-amber-200/80 font-medium">125 ml • $25.00 Each</span>
+                <span className="text-xs text-amber-200/80 font-medium">125 ml &amp; 250 ml Bottles</span>
               </div>
               <h2 className="font-serif-brand text-2xl sm:text-3xl font-bold text-amber-50">
                 Welcome back, Renee
@@ -106,7 +107,7 @@ export const DashboardOverview: React.FC = () => {
               className="w-full h-full object-cover object-center"
             />
             <div className="absolute top-3 right-3 bg-amber-400 text-stone-950 px-2.5 py-1 rounded-full text-xs font-black shadow-lg font-mono-numbers">
-              $25 EACH
+              125ml • 250ml
             </div>
           </div>
         </div>
@@ -219,6 +220,53 @@ export const DashboardOverview: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* True Net Profit vs Business Overhead Strip */}
+      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-stone-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 bg-amber-100 text-amber-800 rounded-xl">
+            <Receipt className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-stone-500">
+              Gross Profit vs. True Net Profit
+            </div>
+            <div className="text-xs sm:text-sm text-stone-700 mt-0.5">
+              Realized Gross{' '}
+              <strong className="font-mono-numbers text-stone-900">
+                ${totalStats.totalProfitFulfilled.toFixed(2)}
+              </strong>{' '}
+              − Business Overhead{' '}
+              <strong className="font-mono-numbers text-red-700">
+                ${totalStats.totalExpenses.toFixed(2)}
+              </strong>{' '}
+              ={' '}
+              <strong
+                className={`font-mono-numbers ${
+                  totalStats.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
+                }`}
+              >
+                {totalStats.netProfit >= 0 ? '+' : '-'}${Math.abs(totalStats.netProfit).toFixed(2)} Net
+              </strong>{' '}
+              <span className="text-[11px] text-stone-500 font-mono-numbers">
+                ({totalStats.netMarginPercent.toFixed(1)}% net margin)
+              </span>
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={() => setActiveTab('expenses')}
+          className="text-xs font-bold bg-stone-900 hover:bg-black text-amber-100 px-3.5 py-2 rounded-xl whitespace-nowrap self-start sm:self-auto cursor-pointer transition"
+        >
+          Manage Expenses →
+        </button>
+      </div>
+
+      {/* 7-Day Revenue & Order Volume D3 Trend Chart */}
+      <RevenueOrderTrendChart
+        orders={orders}
+        onCreateOrder={() => setIsNewOrderModalOpen(true)}
+      />
 
       {/* Middle Section: Order Collation Summary & Sauce Profitability Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -546,7 +594,7 @@ export const DashboardOverview: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-stone-100">
               {recentOrders.map((ord) => {
-                const totalBottles = ord.items.reduce((s, i) => s + i.quantity, 0);
+                const totalBottles = getOrderBottleCount(ord);
                 return (
                   <tr key={ord.id} className="hover:bg-stone-50/70 transition">
                     <td className="py-3 px-3 font-mono-numbers font-bold text-amber-900">
@@ -633,7 +681,7 @@ export const DashboardOverview: React.FC = () => {
                 { label: 'Customer', value: orderToDelete.customerName },
                 {
                   label: 'Sauce Bottles',
-                  value: `${orderToDelete.items.reduce((s: number, i) => s + i.quantity, 0)} bottles`,
+                  value: `${getOrderBottleCount(orderToDelete)} bottles`,
                 },
                 { label: 'Total', value: `$${orderToDelete.total.toFixed(2)}` },
               ]

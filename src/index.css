@@ -33,15 +33,17 @@
   background: #b8a38c;
 }
 
-/* Printable Invoice & Packing Slip */
+/* Printable Invoice, Packing Slip & Income Forecast Sheet */
 @media print {
   body * {
     visibility: hidden;
   }
-  #printable-invoice, #printable-invoice * {
+  #printable-invoice, #printable-invoice *,
+  #printable-forecast, #printable-forecast *,
+  #printable-cashflow, #printable-cashflow * {
     visibility: visible;
   }
-  #printable-invoice {
+  #printable-invoice, #printable-forecast, #printable-cashflow {
     position: absolute;
     left: 0;
     top: 0;

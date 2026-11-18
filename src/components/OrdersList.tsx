@@ -1,19 +1,15 @@
 import React, { useState, useMemo } from 'react';
-import { useApp } from '../context/AppContext';
+import { useApp, getOrderBottleCount } from '../context/AppContext';
 import { Order, OrderStatus } from '../types';
 import {
   ShoppingBag,
   Plus,
   Search,
-  Filter,
   CheckCircle2,
-  Clock,
   Printer,
   Edit2,
   Trash2,
-  DollarSign,
-  TrendingUp,
-  Package,
+  Lock,
 } from 'lucide-react';
 import { ConfirmationModal } from './ConfirmationModal';
 
@@ -55,7 +51,7 @@ export const OrdersList: React.FC = () => {
     const totalCost = filteredOrders.reduce((sum, o) => sum + o.totalProductionCost, 0);
     const totalProfit = filteredOrders.reduce((sum, o) => sum + o.totalGrossProfit, 0);
     const totalBottles = filteredOrders.reduce(
-      (sum, o) => sum + o.items.reduce((iSum, i) => iSum + i.quantity, 0),
+      (sum, o) => sum + getOrderBottleCount(o),
       0
     );
     const margin = totalRev > 0 ? (totalProfit / totalRev) * 100 : 0;
@@ -225,7 +221,9 @@ export const OrdersList: React.FC = () => {
       ) : (
         <div className="space-y-4">
           {filteredOrders.map((ord) => {
-            const totalBottles = ord.items.reduce((s, i) => s + i.quantity, 0);
+            const totalBottles = getOrderBottleCount(ord);
+            const isCancelled = ord.status === 'cancelled';
+            const isFulfilledOrCancelled = ord.status === 'fulfilled' || isCancelled;
 
             return (
               <div
@@ -254,14 +252,23 @@ export const OrdersList: React.FC = () => {
                     >
                       {ord.paymentStatus === 'paid' ? 'Paid' : ord.paymentStatus === 'cod' ? 'Cash on Delivery' : 'Unpaid'}
                     </span>
+                    {ord.inventoryDeducted && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                        Stock Deducted
+                      </span>
+                    )}
                   </div>
 
                   {/* Actions & Status Control */}
                   <div className="flex items-center gap-2">
                     <select
+                      disabled={isCancelled}
                       value={ord.status}
                       onChange={(e) => updateOrderStatus(ord.id, e.target.value as OrderStatus)}
-                      className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                      title={isCancelled ? 'Order status is locked once cancelled' : 'Change order status'}
+                      className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border ${
+                        isCancelled ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
                         ord.status === 'fulfilled'
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                           : ord.status === 'ready'
@@ -280,7 +287,7 @@ export const OrdersList: React.FC = () => {
                       <option value="cancelled">Cancelled</option>
                     </select>
 
-                    {ord.status !== 'fulfilled' && ord.status !== 'cancelled' && (
+                    {!isFulfilledOrCancelled && (
                       <button
                         onClick={() => fulfillOrder(ord.id)}
                         className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition"
@@ -301,9 +308,9 @@ export const OrdersList: React.FC = () => {
                     <button
                       onClick={() => setEditingOrder(ord)}
                       className="p-1.5 text-stone-600 hover:bg-stone-100 rounded-lg cursor-pointer"
-                      title="Edit order"
+                      title={isCancelled ? 'View locked cancelled order' : 'Edit order'}
                     >
-                      <Edit2 className="w-4 h-4" />
+                      {isCancelled ? <Lock className="w-4 h-4 text-stone-400" /> : <Edit2 className="w-4 h-4" />}
                     </button>
 
                     <button
@@ -428,7 +435,7 @@ export const OrdersList: React.FC = () => {
                 { label: 'Customer', value: orderToDelete.customerName },
                 {
                   label: 'Sauce Bottles',
-                  value: `${orderToDelete.items.reduce((s, i) => s + i.quantity, 0)} bottles`,
+                  value: `${getOrderBottleCount(orderToDelete)} bottles`,
                 },
                 { label: 'Order Total', value: `$${orderToDelete.total.toFixed(2)}` },
                 { label: 'Status', value: orderToDelete.status.toUpperCase() },

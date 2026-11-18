@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp } from '../context/AppContext';
+import { useApp, getOrderBottleCount } from '../context/AppContext';
 import { X, Printer, Flame, CheckCircle2, MapPin, Phone, Mail, Trash2 } from 'lucide-react';
 import { ConfirmationModal } from './ConfirmationModal';
 
@@ -10,7 +10,7 @@ export const InvoiceModal: React.FC = () => {
   if (!viewingInvoiceOrder) return null;
 
   const order = viewingInvoiceOrder;
-  const totalBottles = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const totalBottles = getOrderBottleCount(order);
 
   const handlePrint = () => {
     window.print();
@@ -24,7 +24,7 @@ export const InvoiceModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <Printer className="w-4 h-4 text-amber-400" />
             <span className="text-sm font-semibold">
-              Invoice & Packing Slip — {order.orderNumber}
+              Invoice &amp; Packing Slip — {order.orderNumber}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -77,7 +77,7 @@ export const InvoiceModal: React.FC = () => {
 
             <div className="text-right">
               <span className="text-xs uppercase tracking-widest font-bold text-stone-400 block">
-                Order & Packing Slip
+                Order &amp; Packing Slip
               </span>
               <span className="font-mono-numbers text-xl font-bold text-stone-900 block mt-0.5">
                 {order.orderNumber}
@@ -135,7 +135,7 @@ export const InvoiceModal: React.FC = () => {
           {/* Notes if present */}
           {order.notes && (
             <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-xs text-stone-700">
-              <strong className="text-amber-950 font-bold block mb-0.5">Kitchen & Packing Note:</strong>
+              <strong className="text-amber-950 font-bold block mb-0.5">Kitchen &amp; Packing Note:</strong>
               {order.notes}
             </div>
           )}
@@ -147,7 +147,7 @@ export const InvoiceModal: React.FC = () => {
                 <tr className="border-b border-stone-300 text-stone-500 uppercase tracking-wider text-[11px]">
                   <th className="py-2 text-center w-8">✓</th>
                   <th className="py-2">Item / Pepper Sauce Flavor</th>
-                  <th className="py-2">Size & Heat</th>
+                  <th className="py-2">Size &amp; Heat</th>
                   <th className="py-2 text-center">Qty</th>
                   <th className="py-2 text-right">Price</th>
                   <th className="py-2 text-right">Amount</th>
@@ -156,11 +156,19 @@ export const InvoiceModal: React.FC = () => {
               <tbody className="divide-y divide-stone-100">
                 {order.items.map((item, idx) => (
                   <tr key={idx} className="py-2.5">
-                    <td className="py-2 text-center">
-                      <div className="w-4 h-4 border border-stone-400 rounded mx-auto" />
+                    <td className="py-2 text-center align-top">
+                      <div className="w-4 h-4 border border-stone-400 rounded mx-auto mt-0.5" />
                     </td>
                     <td className="py-2 font-bold text-stone-900">
-                      {item.productName}
+                      <div>{item.productName}</div>
+                      {item.isBundle && item.bundleComponents && item.bundleComponents.length > 0 && (
+                        <div className="text-[10px] font-normal text-amber-900 mt-0.5">
+                          Pack per set:{' '}
+                          {item.bundleComponents
+                            .map((bc) => `${bc.quantityPerBundle * item.quantity}x ${bc.productName}`)
+                            .join(' • ')}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 text-stone-600">
                       {item.bottleSize}{' '}
@@ -169,7 +177,7 @@ export const InvoiceModal: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-2 text-center font-bold font-mono-numbers">
-                      {item.quantity}
+                      {item.quantity} {item.isBundle ? 'set' : ''}
                     </td>
                     <td className="py-2 text-right font-mono-numbers">
                       ${item.unitPrice.toFixed(2)}
