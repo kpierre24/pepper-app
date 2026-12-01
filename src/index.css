@@ -40,10 +40,11 @@
   }
   #printable-invoice, #printable-invoice *,
   #printable-forecast, #printable-forecast *,
-  #printable-cashflow, #printable-cashflow * {
+  #printable-cashflow, #printable-cashflow *,
+  #printable-qr-tag, #printable-qr-tag * {
     visibility: visible;
   }
-  #printable-invoice, #printable-forecast, #printable-cashflow {
+  #printable-invoice, #printable-forecast, #printable-cashflow, #printable-qr-tag {
     position: absolute;
     left: 0;
     top: 0;
@@ -51,6 +52,10 @@
     margin: 0;
     padding: 24px;
     background: white !important;
+  }
+  .print-label-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .no-print {
     display: none !important;

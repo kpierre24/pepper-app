@@ -17,20 +17,26 @@ import {
   Copy,
   Check,
   Calendar,
+  Box,
+  Snowflake,
 } from 'lucide-react';
 import { ConfirmationModal } from './ConfirmationModal';
+import { ProductLabelThumb } from './ProductLabelThumb';
+import { LABEL_UNIT_COST, formatBottleSizeDisplay } from '../data/labelAssets';
 
 export const OrderCollationView: React.FC = () => {
   const {
     orders,
     products,
     batches,
+    supplies,
     pendingCollation,
     updateOrderStatus,
     fulfillOrder,
     setViewingInvoiceOrder,
     deleteOrder,
     openLogBatchModal,
+    setActiveTab,
   } = useApp();
 
   const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
@@ -64,6 +70,40 @@ export const OrderCollationView: React.FC = () => {
     () => shoppingList.reduce((sum, item) => sum + item.estimatedCost, 0),
     [shoppingList]
   );
+
+  // Packaging readiness check against raw packaging supplies
+  const packagingReadiness = useMemo(() => {
+    const needed125 = pendingCollation
+      .filter((c) => c.bottleSize.includes('125'))
+      .reduce((s, c) => s + c.totalBottlesOrdered, 0);
+    const needed250 = pendingCollation
+      .filter((c) => c.bottleSize.includes('250'))
+      .reduce((s, c) => s + c.totalBottlesOrdered, 0);
+    const needed500 = pendingCollation
+      .filter((c) => c.bottleSize.includes('500'))
+      .reduce((s, c) => s + c.totalBottlesOrdered, 0);
+    const neededAll = pendingCollation.reduce((s, c) => s + c.totalBottlesOrdered, 0);
+
+    return supplies
+      .filter((s) => s.category !== 'ingredients')
+      .map((s) => {
+        const tag = s.bottleSizeTag || '';
+        const required = tag.includes('125')
+          ? needed125
+          : tag.includes('250')
+          ? needed250
+          : tag.includes('500')
+          ? needed500
+          : neededAll;
+        const shortfall = Math.max(0, required - s.stockCount);
+        return {
+          ...s,
+          required,
+          shortfall,
+          isLow: s.stockCount <= s.minStockAlert,
+        };
+      });
+  }, [pendingCollation, supplies]);
 
   const togglePacked = (key: string) => {
     setPackedItems((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -256,20 +296,25 @@ export const OrderCollationView: React.FC = () => {
                       }
                     >
                       <td className="py-3.5 px-3">
-                        <div className="font-bold text-stone-900 text-sm">{col.productName}</div>
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {col.orderNumbers.map((ordNum) => (
-                            <span
-                              key={ordNum}
-                              className="text-[10px] bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded border border-stone-200 font-mono-numbers"
-                            >
-                              {ordNum}
-                            </span>
-                          ))}
+                        <div className="flex items-center gap-2.5">
+                          <ProductLabelThumb productName={col.productName} size="xs" />
+                          <div>
+                            <div className="font-bold text-stone-900 text-sm">{col.productName}</div>
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {col.orderNumbers.map((ordNum) => (
+                                <span
+                                  key={ordNum}
+                                  className="text-[10px] bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded border border-stone-200 font-mono-numbers"
+                                >
+                                  {ordNum}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="py-3.5 px-3">
-                        <div className="text-stone-700 font-medium">{col.bottleSize}</div>
+                        <div className="text-stone-700 font-medium">{formatBottleSizeDisplay(col.bottleSize)}</div>
                         <div className="text-red-600 text-[11px] font-bold">
                           {'🌶️'.repeat(col.heatLevel)}
                         </div>
@@ -329,6 +374,65 @@ export const OrderCollationView: React.FC = () => {
             </table>
           </div>
         )}
+
+        {/* Packaging Supplies Readiness Strip */}
+        {packagingReadiness.length > 0 && (
+          <div className="mt-5 pt-4 border-t border-stone-200">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Box className="w-4 h-4 text-amber-800" />
+                <span className="text-xs font-bold uppercase tracking-wider text-stone-700">
+                  Packaging Stock Readiness Check (Empty Bottles, Caps &amp; Labels)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('products')}
+                className="text-xs font-semibold text-amber-800 hover:text-amber-950 cursor-pointer"
+              >
+                Manage Supplies →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {packagingReadiness.map((item) => (
+                <div
+                  key={item.id}
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                    item.shortfall > 0
+                      ? 'bg-red-50 border-red-200'
+                      : item.isLow
+                      ? 'bg-amber-50 border-amber-200'
+                      : 'bg-stone-50 border-stone-200'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-stone-900 truncate">{item.name}</div>
+                    <div className="text-[11px] text-stone-500 font-mono-numbers">
+                      Need {item.required} · Have {item.stockCount} · ${item.unitCost.toFixed(2)}/ea
+                    </div>
+                  </div>
+                  {item.shortfall > 0 ? (
+                    <span className="text-[11px] font-bold text-red-700 shrink-0 font-mono-numbers">
+                      Short -{item.shortfall}
+                    </span>
+                  ) : item.isLow ? (
+                    <span className="text-[11px] font-bold text-amber-800 shrink-0">
+                      Low Alert
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                      Ready
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="mt-2.5 text-[11px] text-stone-500 font-mono-numbers">
+              Active Label Requirement: <strong className="text-stone-800">{totalBottlesToPack} labels</strong> × ${LABEL_UNIT_COST.toFixed(2)}/label ={' '}
+              <strong className="text-amber-900">${(totalBottlesToPack * LABEL_UNIT_COST).toFixed(2)}</strong>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* SECTION 2: Feature 2 — Ingredient & Packaging Shopping List Generator */}
@@ -343,7 +447,7 @@ export const OrderCollationView: React.FC = () => {
                 2. Raw Ingredient &amp; Packaging Shopping List
               </h3>
               <p className="text-xs text-stone-500">
-                Auto-calculated Scotch Bonnets, ginger, pineapples, coconut cream, woozy bottles &amp; labels for your next cook.
+                Auto-calculated Scotch Bonnets, ginger, pineapples, coconut cream, woozy bottles &amp; vinyl labels (${LABEL_UNIT_COST.toFixed(2)}/bottle) for your next cook.
               </p>
             </div>
           </div>
@@ -623,6 +727,14 @@ export const OrderCollationView: React.FC = () => {
                       {ord.items.map((item, idx) => {
                         const checkKey = `${ord.id}-${idx}`;
                         const isChecked = !!packedItems[checkKey];
+                        const needsRefrigeration =
+                          item.productName.toLowerCase().includes('coconut') ||
+                          Boolean(
+                            item.isBundle &&
+                              item.bundleComponents?.some((bc) =>
+                                bc.productName.toLowerCase().includes('coconut')
+                              )
+                          );
                         return (
                           <label
                             key={checkKey}
@@ -638,7 +750,12 @@ export const OrderCollationView: React.FC = () => {
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => togglePacked(checkKey)}
-                              className="mt-0.5 rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
+                              className="mt-1 rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer shrink-0"
+                            />
+                            <ProductLabelThumb
+                              productName={item.productName}
+                              isBundle={item.isBundle}
+                              size="xs"
                             />
                             <div className="flex-1 min-w-0">
                               <span className="font-bold text-stone-900 font-mono-numbers">
@@ -654,8 +771,14 @@ export const OrderCollationView: React.FC = () => {
                                 </span>
                               )}
                               <span className="text-[10px] text-stone-400 block">
-                                {item.bottleSize}
+                                {formatBottleSizeDisplay(item.bottleSize)}
                               </span>
+                              {needsRefrigeration && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-800 mt-0.5">
+                                  <Snowflake className="w-3 h-3 text-sky-700" />
+                                  <span>Keep Refrigerated</span>
+                                </span>
+                              )}
                             </div>
                           </label>
                         );

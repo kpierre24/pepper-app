@@ -98,7 +98,7 @@ const SCENARIO_PRESETS: Record<
   },
   realistic: {
     label: 'Realistic Base',
-    description: 'Balanced growth from 250 ml upsells, markets & wholesale accounts',
+    description: 'Balanced growth from 250 ml / 500 ml upsells, markets & wholesale accounts',
     potentialMarketRevenue: 600,
     potentialWholesaleRevenue: 480,
     potentialBundle250Revenue: 336,
@@ -147,7 +147,27 @@ function csvEscape(val: string | number): string {
 }
 
 export const SalesForecastView: React.FC = () => {
-  const { orders, products, expenses } = useApp();
+  const {
+    orders,
+    products,
+    expenses,
+    user,
+    cloudPlanningConfigs,
+    savePlanningConfig,
+  } = useApp();
+
+  const parseNumericOverrides = (raw: unknown): Record<number, number> => {
+    if (!raw || typeof raw !== 'object') return {};
+    const result: Record<number, number> = {};
+    Object.entries(raw as Record<string, unknown>).forEach(([k, v]) => {
+      const idx = Number(k);
+      const num = Number(v);
+      if (Number.isInteger(idx) && idx >= 0 && idx < 12 && Number.isFinite(num)) {
+        result[idx] = num;
+      }
+    });
+    return result;
+  };
 
   const [assumptions, setAssumptions] = useState<ForecastAssumptions>(() => {
     const preset = SCENARIO_PRESETS.realistic;
@@ -171,7 +191,13 @@ export const SalesForecastView: React.FC = () => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return { ...defaults, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        return {
+          ...defaults,
+          ...parsed,
+          monthlyPotentialOverrides: parseNumericOverrides(parsed.monthlyPotentialOverrides),
+          monthlyOverheadOverrides: parseNumericOverrides(parsed.monthlyOverheadOverrides),
+        };
       }
     } catch {
       // ignore invalid stored state
@@ -186,6 +212,28 @@ export const SalesForecastView: React.FC = () => {
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(800);
+  const lastCloudSerializedRef = useRef<string>('');
+  const skipNextCloudSaveRef = useRef<boolean>(false);
+
+  // Pull cloud-synced Income Forecast assumptions when available
+  useEffect(() => {
+    const cloudPayload = cloudPlanningConfigs.income_forecast;
+    if (!cloudPayload || typeof cloudPayload !== 'object') return;
+    const incomingJson = JSON.stringify(cloudPayload);
+    if (incomingJson === lastCloudSerializedRef.current) return;
+    lastCloudSerializedRef.current = incomingJson;
+    skipNextCloudSaveRef.current = true;
+    setAssumptions((prev) => ({
+      ...prev,
+      ...(cloudPayload as Partial<ForecastAssumptions>),
+      monthlyPotentialOverrides: parseNumericOverrides(
+        (cloudPayload as Partial<ForecastAssumptions>).monthlyPotentialOverrides
+      ),
+      monthlyOverheadOverrides: parseNumericOverrides(
+        (cloudPayload as Partial<ForecastAssumptions>).monthlyOverheadOverrides
+      ),
+    }));
+  }, [cloudPlanningConfigs.income_forecast]);
 
   useEffect(() => {
     try {
@@ -193,7 +241,21 @@ export const SalesForecastView: React.FC = () => {
     } catch {
       // ignore storage errors
     }
-  }, [assumptions]);
+
+    if (!user) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const payload = assumptions as unknown as Record<string, unknown>;
+      lastCloudSerializedRef.current = JSON.stringify(payload);
+      savePlanningConfig('income_forecast', assumptions.scenario, payload);
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [assumptions, user, savePlanningConfig]);
 
   // Anchor forecast starting November of current year (Nov 2026 -> Oct 2027)
   const anchorNovYear = useMemo(() => {
@@ -995,6 +1057,10 @@ export const SalesForecastView: React.FC = () => {
             <span>Nov {anchorNovYear} – Oct {anchorNovYear + 1} Rolling Sheet</span>
             <span aria-hidden="true">·</span>
             <span>3-Year Outlook ({anchorNovYear}–{anchorNovYear + 3})</span>
+            <span aria-hidden="true">·</span>
+            <span className={user ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
+              {user ? 'Cloud Synced' : 'Local Saved'}
+            </span>
           </div>
           <h2 className="font-serif-brand text-2xl sm:text-3xl font-bold text-stone-900">
             Income Forecast &amp; 3-Year Sales Projection Sheet
@@ -1281,7 +1347,7 @@ export const SalesForecastView: React.FC = () => {
 
               <div>
                 <label className="block text-stone-600 font-medium mb-1">
-                  250 ml &amp; Trio Upsells ($/mo)
+                  250 ml / 500 ml &amp; Trio Upsells ($/mo)
                 </label>
                 <input
                   type="number"

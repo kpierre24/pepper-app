@@ -308,6 +308,33 @@
           "type": "string",
           "maxLength": 60
         },
+        "batchCode": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 15 order organization tags (max 30 characters each)."
+        },
+        "accountingMonth": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Accounting month key (YYYY-MM) for monthly close-off P&L attribution."
+        },
+        "carriedOverFrom": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Prior month key (YYYY-MM) if unfulfilled order was carried over at month close."
+        },
+        "closedInMonthId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "MonthlyClose document ID when this order is locked in a closed month."
+        },
         "createdAtIso": {
           "type": "string",
           "maxLength": 60
@@ -465,6 +492,30 @@
           "type": "string",
           "maxLength": 500
         },
+        "isRecurring": {
+          "type": "boolean"
+        },
+        "recurrenceFrequency": {
+          "type": "string",
+          "enum": ["weekly", "monthly"]
+        },
+        "nextDueDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "autoPost": {
+          "type": "boolean"
+        },
+        "accountingMonth": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Accounting month key (YYYY-MM) for monthly P&L evaluation."
+        },
+        "closedInMonthId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "MonthlyClose document ID when locked into a closed month."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -475,6 +526,210 @@
         }
       },
       "required": ["ownerId", "id", "title", "category", "amount", "date", "createdAt", "updatedAt"]
+    },
+    "SupplyItem": {
+      "title": "Packaging & Raw Supply Item",
+      "description": "Empty glass bottles, caps, shrink bands, vinyl labels, and bulk ingredient stock.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["bottles", "caps_seals", "labels", "ingredients"]
+        },
+        "bottleSizeTag": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "stockCount": {
+          "type": "number"
+        },
+        "minStockAlert": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "category",
+        "stockCount",
+        "minStockAlert",
+        "unit",
+        "unitCost",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlanningConfig": {
+      "title": "Financial Planning Configuration",
+      "description": "Synced configuration and overrides for Income Forecast and 3-Year Cash Flow sheets.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "enum": ["income_forecast", "cashflow_3yr", "monthly_ledger"]
+        },
+        "scenario": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "payload": {
+          "type": "object"
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "scenario", "payload", "createdAt", "updatedAt"]
+    },
+    "MonthlyClose": {
+      "title": "Monthly Close-Off Snapshot",
+      "description": "Locked monthly profit & loss close-off record with unfulfilled order carry-over metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "month": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "nextMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "closedAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "fulfilledOrdersCount": { "type": "number" },
+        "cancelledOrdersCount": { "type": "number" },
+        "carriedOverOrdersCount": { "type": "number" },
+        "carriedOverOrderIds": { "type": "array" },
+        "carriedOverOrderNumbers": { "type": "array" },
+        "carriedOverValue": { "type": "number" },
+        "bottlesSold": { "type": "number" },
+        "grossRevenue": { "type": "number" },
+        "productionCost": { "type": "number" },
+        "grossProfit": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "netProfit": { "type": "number" },
+        "profitMarginPercent": { "type": "number" },
+        "netMarginPercent": { "type": "number" },
+        "unpaidFulfilledValue": { "type": "number" },
+        "expensesCount": { "type": "number" },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "month",
+        "label",
+        "nextMonth",
+        "closedAt",
+        "fulfilledOrdersCount",
+        "cancelledOrdersCount",
+        "carriedOverOrdersCount",
+        "carriedOverOrderIds",
+        "carriedOverOrderNumbers",
+        "carriedOverValue",
+        "bottlesSold",
+        "grossRevenue",
+        "productionCost",
+        "grossProfit",
+        "totalExpenses",
+        "netProfit",
+        "profitMarginPercent",
+        "netMarginPercent",
+        "unpaidFulfilledValue",
+        "expensesCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -501,6 +756,18 @@
     "/users/{userId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/Expense" },
       "description": "Business overhead expense ledger owned by userId."
+    },
+    "/users/{userId}/supplies/{supplyId}": {
+      "schema": { "$ref": "#/entities/SupplyItem" },
+      "description": "Packaging and raw material supply stock owned by userId."
+    },
+    "/users/{userId}/planning/{planId}": {
+      "schema": { "$ref": "#/entities/PlanningConfig" },
+      "description": "Cloud-synced Income Forecast, 3-Year Cash Flow, and Monthly Ledger settings owned by userId."
+    },
+    "/users/{userId}/monthly_closes/{closeId}": {
+      "schema": { "$ref": "#/entities/MonthlyClose" },
+      "description": "Closed monthly P&L snapshots and unfulfilled order carry-over records owned by userId."
     }
   }
 }

@@ -38,6 +38,7 @@ export const LogBatchModal: React.FC = () => {
   const [bestByDate, setBestByDate] = useState('');
   const [notes, setNotes] = useState('');
   const [updateProductCost, setUpdateProductCost] = useState(false);
+  const [deductPackaging, setDeductPackaging] = useState(true);
 
   const selectedProduct = products.find((p) => p.id === productId);
 
@@ -69,6 +70,7 @@ export const LogBatchModal: React.FC = () => {
     setBatchCode(generateCode(targetProdId, today));
     setNotes('');
     setUpdateProductCost(false);
+    setDeductPackaging(true);
   }, [logBatchModalState.isOpen, logBatchModalState.productId, logBatchModalState.suggestedQty, products]);
 
   const handleProductChange = (newId: string) => {
@@ -109,6 +111,7 @@ export const LogBatchModal: React.FC = () => {
       bestByDate,
       notes,
       updateProductCost,
+      deductPackaging,
     });
 
     closeLogBatchModal();
@@ -263,6 +266,26 @@ export const LogBatchModal: React.FC = () => {
               <span>
                 Update catalog unit cost for <strong>{selectedProduct?.name}</strong> to{' '}
                 <strong className="font-mono-numbers">${unitCost.toFixed(2)}</strong>
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2 text-[11px] text-amber-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deductPackaging}
+                onChange={(e) => setDeductPackaging(e.target.checked)}
+                className="rounded text-amber-700 focus:ring-amber-500"
+              />
+              <span>
+                Auto-deduct empty{' '}
+                <strong>
+                  {selectedProduct?.bottleSize.includes('500')
+                    ? '500 ml'
+                    : selectedProduct?.bottleSize.includes('250')
+                    ? '250 ml'
+                    : '125 ml'}
+                </strong>{' '}
+                bottles, caps, bands &amp; labels (<strong className="font-mono-numbers">-{quantityCooked}</strong>) from Supplies
               </span>
             </label>
           </div>

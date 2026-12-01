@@ -49,7 +49,10 @@ service cloud.firestore {
     function isValidTimestampsUpdate(data) {
       return data.createdAt is timestamp
         && data.updatedAt is timestamp
-        && data.createdAt == existing().createdAt
+        && (
+          ('createdAt' in existing() && existing().createdAt is timestamp && data.createdAt == existing().createdAt)
+          || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && data.createdAt == request.time)
+        )
         && data.updatedAt == request.time;
     }
 
@@ -195,7 +198,9 @@ service cloud.firestore {
           'items', 'subtotal', 'discount', 'deliveryFee', 'tax', 'total',
           'totalProductionCost', 'totalGrossProfit', 'profitMarginPercent',
           'status', 'paymentStatus', 'inventoryDeducted', 'notes', 'dueDate',
-          'fulfilledAt', 'createdAtIso', 'createdAt', 'updatedAt'
+          'fulfilledAt', 'batchCode', 'paidAt', 'tags',
+          'accountingMonth', 'carriedOverFrom', 'closedInMonthId',
+          'createdAtIso', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -225,6 +230,16 @@ service cloud.firestore {
         && isOptionalString(data, 'notes', 600)
         && isOptionalString(data, 'dueDate', 40)
         && isOptionalString(data, 'fulfilledAt', 60)
+        && isOptionalString(data, 'batchCode', 60)
+        && isOptionalString(data, 'paidAt', 60)
+        && (!('tags' in data) || (
+          data.tags is list
+          && data.tags.size() <= 15
+          && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() >= 1 && data.tags[0].size() <= 30))
+        ))
+        && isOptionalString(data, 'accountingMonth', 20)
+        && isOptionalString(data, 'carriedOverFrom', 20)
+        && isOptionalString(data, 'closedInMonthId', 128)
         && isOptionalString(data, 'createdAtIso', 60)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -264,7 +279,10 @@ service cloud.firestore {
           'ownerId', 'id', 'title', 'category', 'amount', 'date', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'id', 'title', 'category', 'amount', 'date', 'notes', 'createdAt', 'updatedAt'
+          'ownerId', 'id', 'title', 'category', 'amount', 'date', 'notes',
+          'isRecurring', 'recurrenceFrequency', 'nextDueDate', 'autoPost',
+          'accountingMonth', 'closedInMonthId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -279,6 +297,106 @@ service cloud.firestore {
         && data.amount is number && data.amount >= 0
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
         && isOptionalString(data, 'notes', 500)
+        && (!('isRecurring' in data) || data.isRecurring is bool)
+        && (!('recurrenceFrequency' in data) || data.recurrenceFrequency in ['weekly', 'monthly'])
+        && isOptionalString(data, 'nextDueDate', 40)
+        && (!('autoPost' in data) || data.autoPost is bool)
+        && isOptionalString(data, 'accountingMonth', 20)
+        && isOptionalString(data, 'closedInMonthId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplyItem(data, userId, supplyId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'category', 'stockCount', 'minStockAlert',
+          'unit', 'unitCost', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'category', 'bottleSizeTag', 'stockCount',
+          'minStockAlert', 'unit', 'unitCost', 'supplier', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && data.id == supplyId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category in ['bottles', 'caps_seals', 'labels', 'ingredients']
+        && isOptionalString(data, 'bottleSizeTag', 40)
+        && data.stockCount is number && data.stockCount >= 0
+        && data.minStockAlert is number && data.minStockAlert >= 0
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30
+        && data.unitCost is number && data.unitCost >= 0
+        && isOptionalString(data, 'supplier', 120)
+        && isOptionalString(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanningConfig(data, userId, planId) {
+      return data.keys().hasAll(['ownerId', 'id', 'scenario', 'payload', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'scenario', 'payload', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && data.id == planId
+        && data.id in ['income_forecast', 'cashflow_3yr', 'monthly_ledger']
+        && data.scenario is string && data.scenario.size() >= 1 && data.scenario.size() <= 40
+        && data.payload is map && data.payload.size() <= 40
+        && isOptionalString(data, 'updatedAtIso', 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonthlyClose(data, userId, closeId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'month', 'label', 'nextMonth', 'closedAt',
+          'fulfilledOrdersCount', 'cancelledOrdersCount', 'carriedOverOrdersCount',
+          'carriedOverOrderIds', 'carriedOverOrderNumbers', 'carriedOverValue',
+          'bottlesSold', 'grossRevenue', 'productionCost', 'grossProfit',
+          'totalExpenses', 'netProfit', 'profitMarginPercent', 'netMarginPercent',
+          'unpaidFulfilledValue', 'expensesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'month', 'label', 'nextMonth', 'closedAt',
+          'fulfilledOrdersCount', 'cancelledOrdersCount', 'carriedOverOrdersCount',
+          'carriedOverOrderIds', 'carriedOverOrderNumbers', 'carriedOverValue',
+          'bottlesSold', 'grossRevenue', 'productionCost', 'grossProfit',
+          'totalExpenses', 'netProfit', 'profitMarginPercent', 'netMarginPercent',
+          'unpaidFulfilledValue', 'expensesCount', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.id)
+        && data.id == closeId
+        && data.month is string && data.month.size() >= 7 && data.month.size() <= 20
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && data.nextMonth is string && data.nextMonth.size() >= 7 && data.nextMonth.size() <= 20
+        && data.closedAt is string && data.closedAt.size() >= 1 && data.closedAt.size() <= 60
+        && data.fulfilledOrdersCount is number && data.fulfilledOrdersCount >= 0
+        && data.cancelledOrdersCount is number && data.cancelledOrdersCount >= 0
+        && data.carriedOverOrdersCount is number && data.carriedOverOrdersCount >= 0
+        && data.carriedOverOrderIds is list && data.carriedOverOrderIds.size() <= 500
+        && (data.carriedOverOrderIds.size() == 0 || (data.carriedOverOrderIds[0] is string && data.carriedOverOrderIds[0].size() <= 128))
+        && data.carriedOverOrderNumbers is list && data.carriedOverOrderNumbers.size() <= 500
+        && (data.carriedOverOrderNumbers.size() == 0 || (data.carriedOverOrderNumbers[0] is string && data.carriedOverOrderNumbers[0].size() <= 40))
+        && data.carriedOverValue is number && data.carriedOverValue >= 0
+        && data.bottlesSold is number && data.bottlesSold >= 0
+        && data.grossRevenue is number && data.grossRevenue >= 0
+        && data.productionCost is number && data.productionCost >= 0
+        && data.grossProfit is number
+        && data.totalExpenses is number && data.totalExpenses >= 0
+        && data.netProfit is number
+        && data.profitMarginPercent is number
+        && data.netMarginPercent is number
+        && data.unpaidFulfilledValue is number && data.unpaidFulfilledValue >= 0
+        && data.expensesCount is number && data.expensesCount >= 0
+        && isOptionalString(data, 'notes', 600)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -372,25 +490,44 @@ service cloud.firestore {
           && isValidId(orderId)
           && isValidOrder(incoming(), userId, orderId)
           && isValidTimestampsUpdate(incoming())
-          && incoming().ownerId == existing().ownerId
-          && incoming().id == existing().id
-          && incoming().orderNumber == existing().orderNumber
-          && existing().status != 'cancelled'
+          && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+          && (!('id' in existing()) || incoming().id == existing().id)
+          && (!('orderNumber' in existing()) || incoming().orderNumber == existing().orderNumber)
+          && (!('status' in existing()) || existing().status != 'cancelled')
           && userExists(userId)
           && (
-            // Action: Status & Fulfillment Transition
+            // Action: Status, Payment & Fulfillment Transition
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'fulfilledAt', 'inventoryDeducted', 'paymentStatus', 'updatedAt'
+              'status', 'fulfilledAt', 'inventoryDeducted', 'paymentStatus', 'paidAt', 'batchCode', 'updatedAt'
             ])
             ||
-            // Action: Full Order Edit (non-cancelled)
+            // Action: Month Close-Off Lock or Carry-Over Transfer
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'customerId', 'customerName', 'customerPhone', 'customerEmail',
+              'accountingMonth', 'carriedOverFrom', 'closedInMonthId', 'updatedAt'
+            ])
+            ||
+            // Action: Full Order Edit (non-cancelled; immutable identity fields guarded above)
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerId', 'id', 'orderNumber', 'customerId', 'customerName', 'customerPhone', 'customerEmail',
               'deliveryAddress', 'deliveryMethod', 'items', 'subtotal', 'discount',
               'deliveryFee', 'tax', 'total', 'totalProductionCost', 'totalGrossProfit',
               'profitMarginPercent', 'status', 'paymentStatus', 'inventoryDeducted',
-              'notes', 'dueDate', 'fulfilledAt', 'updatedAt'
+              'notes', 'dueDate', 'fulfilledAt', 'batchCode', 'paidAt', 'tags',
+              'accountingMonth', 'carriedOverFrom', 'closedInMonthId', 'updatedAt'
             ])
+            ||
+            // Action: Legacy Order Timestamp Repair on Edit
+            (
+              (!('createdAt' in existing()) || !(existing().createdAt is timestamp))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'ownerId', 'id', 'orderNumber', 'customerId', 'customerName', 'customerPhone', 'customerEmail',
+                'deliveryAddress', 'deliveryMethod', 'items', 'subtotal', 'discount',
+                'deliveryFee', 'tax', 'total', 'totalProductionCost', 'totalGrossProfit',
+                'profitMarginPercent', 'status', 'paymentStatus', 'inventoryDeducted',
+                'notes', 'dueDate', 'fulfilledAt', 'batchCode', 'paidAt', 'tags',
+                'accountingMonth', 'carriedOverFrom', 'closedInMonthId', 'createdAt', 'updatedAt'
+              ])
+            )
           );
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(orderId);
       }
@@ -437,9 +574,84 @@ service cloud.firestore {
           && incoming().id == existing().id
           && userExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'category', 'amount', 'date', 'notes', 'updatedAt'
+            'title', 'category', 'amount', 'date', 'notes',
+            'isRecurring', 'recurrenceFrequency', 'nextDueDate', 'autoPost',
+            'accountingMonth', 'closedInMonthId', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(expenseId);
+      }
+
+      match /supplies/{supplyId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(supplyId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(supplyId)
+          && isValidSupplyItem(incoming(), userId, supplyId)
+          && isValidTimestampsCreate(incoming())
+          && userExistsAfter(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(supplyId)
+          && isValidSupplyItem(incoming(), userId, supplyId)
+          && isValidTimestampsUpdate(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && userExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'updatedAt'])
+            ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'bottleSizeTag', 'stockCount', 'minStockAlert',
+              'unit', 'unitCost', 'supplier', 'notes', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(supplyId);
+      }
+
+      match /planning/{planId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(planId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(planId)
+          && isValidPlanningConfig(incoming(), userId, planId)
+          && isValidTimestampsCreate(incoming())
+          && userExistsAfter(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(planId)
+          && isValidPlanningConfig(incoming(), userId, planId)
+          && isValidTimestampsUpdate(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && userExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'scenario', 'payload', 'updatedAtIso', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(planId);
+      }
+
+      match /monthly_closes/{closeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(closeId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(closeId)
+          && isValidMonthlyClose(incoming(), userId, closeId)
+          && isValidTimestampsCreate(incoming())
+          && userExistsAfter(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(closeId)
+          && isValidMonthlyClose(incoming(), userId, closeId)
+          && isValidTimestampsUpdate(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().month == existing().month
+          && userExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(closeId);
       }
     }
   }

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useApp, getOrderBottleCount } from '../context/AppContext';
+import React, { useState, useMemo } from 'react';
+import { useApp, getOrderBottleCount, expandOrderItemBottles } from '../context/AppContext';
 import {
   DollarSign,
   TrendingUp,
@@ -13,16 +13,28 @@ import {
   Plus,
   Trash2,
   Receipt,
+  Snowflake,
+  Tag,
 } from 'lucide-react';
 import { ARTISANAL_TRIO_IMAGE } from '../data/seedData';
+import {
+  SIGNATURE_LABELS,
+  LABEL_UNIT_COST,
+  formatBottleSizeDisplay,
+} from '../data/labelAssets';
+import { ProductLabelThumb } from './ProductLabelThumb';
 import { ConfirmationModal } from './ConfirmationModal';
 import { RevenueOrderTrendChart } from './RevenueOrderTrendChart';
+import { MonthlyPeriodBar } from './MonthlyPeriodBar';
+import { MonthlyCloseLedger } from './MonthlyCloseLedger';
 import { Order } from '../types';
 
 export const DashboardOverview: React.FC = () => {
   const {
     products,
-    orders,
+    periodOrders,
+    customers,
+    supplies,
     totalStats,
     pendingCollation,
     setActiveTab,
@@ -35,9 +47,150 @@ export const DashboardOverview: React.FC = () => {
 
   const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
 
-  const lowStockProducts = products.filter((p) => p.inventoryCount <= p.minStockAlert);
+  const lowStockSupplies = supplies.filter((s) => s.stockCount <= s.minStockAlert);
+  const unpaidOrders = periodOrders.filter((o) => o.status !== 'cancelled' && o.paymentStatus !== 'paid');
+  const unpaidAmount = unpaidOrders.reduce((sum, o) => sum + o.total, 0);
   const totalDeficitBottles = pendingCollation.reduce((acc, c) => acc + c.stockDeficit, 0);
-  const recentOrders = [...orders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 5);
+  const recentOrders = [...periodOrders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 5);
+
+  const channelAndSizeAnalytics = useMemo(() => {
+    const customerTypeMap = new Map(customers.map((c) => [c.id, c.type]));
+    const channelStats: Record<
+      'retail' | 'wholesale' | 'subscriber' | 'market_stall',
+      { label: string; orders: number; bottles: number; revenue: number; profit: number }
+    > = {
+      wholesale: { label: 'Wholesale / Stockists', orders: 0, bottles: 0, revenue: 0, profit: 0 },
+      retail: { label: 'Retail Direct', orders: 0, bottles: 0, revenue: 0, profit: 0 },
+      market_stall: { label: 'Farmers Markets', orders: 0, bottles: 0, revenue: 0, profit: 0 },
+      subscriber: { label: 'Subscribers & Repeat', orders: 0, bottles: 0, revenue: 0, profit: 0 },
+    };
+
+    const sizeStats: Record<
+      '125ml' | '250ml',
+      { label: string; bottles: number; revenue: number; profit: number }
+    > = {
+      '125ml': { label: '125 ml (4.2 fl oz)', bottles: 0, revenue: 0, profit: 0 },
+      '250ml': { label: '250 ml (8.4 fl oz)', bottles: 0, revenue: 0, profit: 0 },
+    };
+
+    periodOrders
+      .filter((o) => o.status !== 'cancelled')
+      .forEach((o) => {
+        const cType = customerTypeMap.get(o.customerId) || 'retail';
+        const bucket = channelStats[cType];
+        bucket.orders += 1;
+        bucket.bottles += getOrderBottleCount(o);
+        bucket.revenue += o.total;
+        bucket.profit += o.totalGrossProfit;
+
+        o.items.forEach((item) => {
+          const is250 = item.bottleSize.includes('250');
+          const sKey = is250 ? '250ml' : '125ml';
+          const bCount =
+            item.isBundle && item.bundleComponents
+              ? item.bundleComponents.reduce(
+                  (s, bc) => s + bc.quantityPerBundle * item.quantity,
+                  0
+                )
+              : item.quantity;
+          sizeStats[sKey].bottles += bCount;
+          sizeStats[sKey].revenue += item.subtotal;
+          sizeStats[sKey].profit += item.subtotalProfit;
+        });
+      });
+
+    return {
+      channels: Object.entries(channelStats)
+        .map(([key, val]) => ({
+          key,
+          ...val,
+          margin: val.revenue > 0 ? (val.profit / val.revenue) * 100 : 0,
+        }))
+        .sort((a, b) => b.revenue - a.revenue),
+      sizes: Object.entries(sizeStats).map(([key, val]) => ({
+        key,
+        ...val,
+        margin: val.revenue > 0 ? (val.profit / val.revenue) * 100 : 0,
+      })),
+    };
+  }, [periodOrders, customers]);
+
+  const productUsageAnalytics = useMemo(() => {
+    const bucketMap = new Map<
+      'pineapple' | 'ginger' | 'coconut',
+      {
+        soldBottles: number;
+        activeBottles: number;
+        revenue: number;
+        grossProfit: number;
+      }
+    >([
+      ['pineapple', { soldBottles: 0, activeBottles: 0, revenue: 0, grossProfit: 0 }],
+      ['ginger', { soldBottles: 0, activeBottles: 0, revenue: 0, grossProfit: 0 }],
+      ['coconut', { soldBottles: 0, activeBottles: 0, revenue: 0, grossProfit: 0 }],
+    ]);
+
+    const resolveFlavorKey = (name: string): 'pineapple' | 'ginger' | 'coconut' | null => {
+      const lower = name.toLowerCase();
+      if (lower.includes('pineapple')) return 'pineapple';
+      if (lower.includes('ginger')) return 'ginger';
+      if (lower.includes('coconut')) return 'coconut';
+      return null;
+    };
+
+    periodOrders
+      .filter((o) => o.status !== 'cancelled')
+      .forEach((o) => {
+        const isFulfilled = o.status === 'fulfilled';
+        o.items.forEach((item) => {
+          const expanded = expandOrderItemBottles(item);
+          const totalLineBottles = expanded.reduce((s, e) => s + e.quantity, 0) || 1;
+
+          expanded.forEach((sub) => {
+            const key = resolveFlavorKey(sub.productName);
+            if (!key) return;
+            const bucket = bucketMap.get(key)!;
+            const share = sub.quantity / totalLineBottles;
+            if (isFulfilled) {
+              bucket.soldBottles += sub.quantity;
+            } else {
+              bucket.activeBottles += sub.quantity;
+            }
+            bucket.revenue += item.subtotal * share;
+            bucket.grossProfit += item.subtotalProfit * share;
+          });
+        });
+      });
+
+    const totalLabelStock = supplies
+      .filter((s) => s.category === 'labels')
+      .reduce((sum, s) => sum + s.stockCount, 0);
+
+    const rows = SIGNATURE_LABELS.map((meta) => {
+      const stats = bucketMap.get(meta.flavorKey as 'pineapple' | 'ginger' | 'coconut') || {
+        soldBottles: 0,
+        activeBottles: 0,
+        revenue: 0,
+        grossProfit: 0,
+      };
+      const totalBottles = stats.soldBottles + stats.activeBottles;
+      return {
+        meta,
+        ...stats,
+        totalBottles,
+        labelSpend: totalBottles * LABEL_UNIT_COST,
+      };
+    });
+
+    const totalLabelsUsed = rows.reduce((s, r) => s + r.totalBottles, 0);
+
+    return {
+      rows,
+      totalLabelsUsed,
+      totalLabelSpend: totalLabelsUsed * LABEL_UNIT_COST,
+      totalLabelStock,
+    };
+  }, [periodOrders, supplies]);
 
   // Calculate average cost breakdown across active products
   const avgCostBreakdown = products.length > 0 ? {
@@ -58,6 +211,8 @@ export const DashboardOverview: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <MonthlyPeriodBar contextLabel="Monthly P&L Evaluation" />
+
       {/* Welcome & Quick Action Hero with Trio Image */}
       <div className="bg-gradient-to-r from-stone-900 via-amber-950 to-stone-900 text-stone-100 rounded-2xl shadow-lg border border-amber-900/60 overflow-hidden">
         <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
@@ -113,28 +268,71 @@ export const DashboardOverview: React.FC = () => {
         </div>
       </div>
 
-      {/* Stock Deficit / Alert Banner if pending orders exceed inventory */}
-      {totalDeficitBottles > 0 && (
-        <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-amber-100 rounded-lg text-amber-700">
-              <AlertTriangle className="w-5 h-5" />
+      {/* Operational Alerts Strip (Batch Deficit, Packaging Supplies, or Open Receivables) */}
+      {(totalDeficitBottles > 0 || lowStockSupplies.length > 0 || unpaidOrders.length > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {totalDeficitBottles > 0 && (
+            <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-xl shadow-sm flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-amber-100 rounded-lg text-amber-700 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-amber-900">
+                    Production Needed: {totalDeficitBottles} bottles
+                  </h4>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    Pending orders exceed shelf stock. Review Collate Orders to brew next batch.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setActiveTab('collate')}
+                className="text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                Collate →
+              </button>
             </div>
-            <div>
-              <h4 className="text-sm font-bold text-amber-900">
-                Production Needed: {totalDeficitBottles} bottles needed for pending orders
-              </h4>
-              <p className="text-xs text-amber-800 mt-0.5">
-                Current in-stock inventory is insufficient to pack all open orders. Review the Collation Kitchen Planner to see which recipes to brew next.
-              </p>
+          )}
+
+          {(lowStockSupplies.length > 0 || unpaidOrders.length > 0) && (
+            <div className="bg-stone-50 border-l-4 border-stone-700 p-4 rounded-xl shadow-sm flex items-center justify-between gap-3">
+              <div className="text-xs space-y-1">
+                {lowStockSupplies.length > 0 && (
+                  <div className="font-semibold text-stone-800">
+                    Low Packaging Supplies: <span className="text-red-700">{lowStockSupplies.length} items</span>{' '}
+                    ({lowStockSupplies.slice(0, 2).map((s) => s.name).join(', ')})
+                  </div>
+                )}
+                {unpaidOrders.length > 0 && (
+                  <div className="font-semibold text-stone-800">
+                    Open Receivables: <span className="font-mono-numbers text-amber-900">${unpaidAmount.toFixed(2)}</span>{' '}
+                    across {unpaidOrders.length} orders
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {lowStockSupplies.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('products')}
+                    className="text-xs font-semibold bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 px-2.5 py-1.5 rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    Supplies
+                  </button>
+                )}
+                {unpaidOrders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('orders')}
+                    className="text-xs font-semibold bg-stone-900 hover:bg-black text-amber-100 px-2.5 py-1.5 rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    Collect →
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-          <button
-            onClick={() => setActiveTab('collate')}
-            className="text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-lg whitespace-nowrap self-start sm:self-auto cursor-pointer"
-          >
-            Open Collation Plan →
-          </button>
+          )}
         </div>
       )}
 
@@ -154,7 +352,7 @@ export const DashboardOverview: React.FC = () => {
           <div className="mt-2 text-xs text-stone-500 flex items-center justify-between">
             <span>Orders delivered</span>
             <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-              {orders.filter((o) => o.status === 'fulfilled').length} completed
+              {totalStats.fulfilledOrdersCount} completed
             </span>
           </div>
         </div>
@@ -262,9 +460,12 @@ export const DashboardOverview: React.FC = () => {
         </button>
       </div>
 
+      {/* Monthly Close-Offs & P&L Evaluation Ledger */}
+      <MonthlyCloseLedger />
+
       {/* 7-Day Revenue & Order Volume D3 Trend Chart */}
       <RevenueOrderTrendChart
-        orders={orders}
+        orders={periodOrders}
         onCreateOrder={() => setIsNewOrderModalOpen(true)}
       />
 
@@ -314,14 +515,12 @@ export const DashboardOverview: React.FC = () => {
                 return (
                   <div key={item.productId} className="py-3 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-amber-100/70 border border-amber-200 flex items-center justify-center font-bold text-amber-900 text-sm">
-                        🌶️
-                      </div>
+                      <ProductLabelThumb productName={item.productName} size="xs" />
                       <div>
                         <div className="text-sm font-bold text-stone-900 flex items-center gap-2">
                           {item.productName}
                           <span className="text-[11px] font-normal text-stone-500">
-                            ({item.bottleSize})
+                            ({formatBottleSizeDisplay(item.bottleSize)})
                           </span>
                         </div>
                         <div className="text-xs text-stone-500 flex items-center gap-2 mt-0.5">
@@ -369,7 +568,7 @@ export const DashboardOverview: React.FC = () => {
               <PieChart className="w-4 h-4 text-stone-400" />
             </div>
             <p className="text-xs text-stone-500 mb-4">
-              Average production cost breakdown per 5oz bottle (~${avgTotalCost.toFixed(2)} unit cost).
+              Average production cost breakdown per bottle across 125 ml &amp; 250 ml (~${avgTotalCost.toFixed(2)} unit cost).
             </p>
 
             {avgCostBreakdown && (
@@ -409,7 +608,7 @@ export const DashboardOverview: React.FC = () => {
                 {/* Vinyl Label */}
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="font-medium text-stone-700">Waterproof Vinyl Label</span>
+                    <span className="font-medium text-stone-700">Waterproof Vinyl Label ($2.00/btl)</span>
                     <span className="font-mono-numbers font-bold text-stone-900">
                       ${avgCostBreakdown.label.toFixed(2)} ({((avgCostBreakdown.label / avgTotalCost) * 100).toFixed(0)}%)
                     </span>
@@ -466,6 +665,170 @@ export const DashboardOverview: React.FC = () => {
         </div>
       </div>
 
+      {/* Product Usage & Bottle Label Demand (Sales & Orders) */}
+      <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Tag className="w-4 h-4 text-amber-800" />
+              <h3 className="font-serif-brand text-lg font-bold text-stone-900">
+                Product Usage &amp; Bottle Label Demand
+              </h3>
+            </div>
+            <p className="text-xs text-stone-500 mt-0.5">
+              Sales throughput, active order queue, and ${LABEL_UNIT_COST.toFixed(2)}/bottle label cost across your three signature sauces.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono-numbers tabular-nums bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-2">
+            <div>
+              <span className="text-stone-500 font-sans">Labels Used:</span>{' '}
+              <strong className="text-stone-900">{productUsageAnalytics.totalLabelsUsed}</strong>
+            </div>
+            <span className="text-stone-300">|</span>
+            <div>
+              <span className="text-stone-500 font-sans">Label Spend:</span>{' '}
+              <strong className="text-amber-900">${productUsageAnalytics.totalLabelSpend.toFixed(2)}</strong>
+            </div>
+            <span className="text-stone-300">|</span>
+            <div>
+              <span className="text-stone-500 font-sans">In Stock:</span>{' '}
+              <strong className="text-emerald-700">{productUsageAnalytics.totalLabelStock} labels</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {productUsageAnalytics.rows.map((row) => (
+            <div
+              key={row.meta.flavorKey}
+              className={`rounded-xl border p-4 flex items-start gap-3.5 ${row.meta.borderClass} ${row.meta.surfaceTintClass}`}
+            >
+              <ProductLabelThumb
+                productName={row.meta.displayName}
+                explicitImage={row.meta.labelImage}
+                size="md"
+              />
+              <div className="flex-1 min-w-0 space-y-2">
+                <div>
+                  <div className="font-serif-brand font-bold text-base text-stone-900 leading-tight">
+                    {row.meta.displayName}
+                  </div>
+                  <div className={`text-[10px] font-bold tracking-wider uppercase mt-0.5 ${row.meta.textAccentClass}`}>
+                    {row.meta.flavorProfile}
+                  </div>
+                  {row.meta.keepRefrigerated && (
+                    <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-900 mt-1">
+                      <Snowflake className="w-3 h-3 text-sky-700" />
+                      <span>Keep Refrigerated</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-stone-200/80 text-xs font-mono-numbers tabular-nums">
+                  <div>
+                    <span className="text-[10px] font-sans text-stone-500 block">Sold (Fulfilled)</span>
+                    <strong className="text-stone-900">{row.soldBottles} btls</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-sans text-stone-500 block">Active Orders</span>
+                    <strong className="text-amber-900">{row.activeBottles} btls</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-sans text-stone-500 block">Sales Revenue</span>
+                    <strong className="text-emerald-800">${row.revenue.toFixed(2)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-sans text-stone-500 block">Labels ($2/btl)</span>
+                    <strong className="text-stone-900">
+                      ${row.labelSpend.toFixed(2)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Channel & Bottle Size Margin Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
+          <div>
+            <h3 className="font-serif-brand text-lg font-bold text-stone-900">
+              Sales Channel Profitability
+            </h3>
+            <p className="text-xs text-stone-500 mt-0.5">
+              Revenue, bottle volume, and realized margin across your customer segments.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-stone-200 text-stone-500 uppercase tracking-wider text-[11px]">
+                  <th className="py-2 pr-2">Channel</th>
+                  <th className="py-2 px-2 text-right">Bottles</th>
+                  <th className="py-2 px-2 text-right">Revenue</th>
+                  <th className="py-2 px-2 text-right">Profit</th>
+                  <th className="py-2 pl-2 text-right">Margin</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100 font-mono-numbers tabular-nums">
+                {channelAndSizeAnalytics.channels.map((ch) => (
+                  <tr key={ch.key} className="hover:bg-stone-50/70">
+                    <td className="py-2.5 pr-2 font-sans font-semibold text-stone-800">
+                      {ch.label}
+                      <span className="text-[11px] font-normal text-stone-400 ml-1">
+                        ({ch.orders})
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-stone-700">{ch.bottles}</td>
+                    <td className="py-2.5 px-2 text-right font-bold text-stone-900">
+                      ${ch.revenue.toFixed(2)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-semibold text-emerald-700">
+                      +${ch.profit.toFixed(2)}
+                    </td>
+                    <td className="py-2.5 pl-2 text-right font-bold text-stone-800">
+                      {ch.margin.toFixed(1)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
+          <div>
+            <h3 className="font-serif-brand text-lg font-bold text-stone-900">
+              Bottle Size Performance (125 ml vs 250 ml)
+            </h3>
+            <p className="text-xs text-stone-500 mt-0.5">
+              Compare unit throughput and profit contribution across your two bottle sizes.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {channelAndSizeAnalytics.sizes.map((sz) => (
+              <div
+                key={sz.key}
+                className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-2 tabular-nums"
+              >
+                <div className="text-xs font-bold text-amber-950">{sz.label}</div>
+                <div className="text-2xl font-extrabold font-mono-numbers text-stone-900">
+                  ${sz.revenue.toFixed(2)}
+                </div>
+                <div className="flex items-center justify-between text-xs text-stone-600 pt-1 border-t border-stone-200 font-mono-numbers">
+                  <span>{sz.bottles} bottles</span>
+                  <span className="font-bold text-emerald-700">
+                    +${sz.profit.toFixed(2)} ({sz.margin.toFixed(1)}%)
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* Sauce Profitability & Margins Ranking Table */}
       <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
@@ -511,11 +874,20 @@ export const DashboardOverview: React.FC = () => {
                 return (
                   <tr key={prod.id} className="hover:bg-stone-50/80 transition">
                     <td className="py-3 px-3">
-                      <div className="font-bold text-stone-900">{prod.name}</div>
-                      <div className="text-[10px] text-stone-400 font-mono-numbers">{prod.sku}</div>
+                      <div className="flex items-center gap-2.5">
+                        <ProductLabelThumb
+                          productName={prod.name}
+                          explicitImage={prod.image}
+                          size="xs"
+                        />
+                        <div>
+                          <div className="font-bold text-stone-900">{prod.name}</div>
+                          <div className="text-[10px] text-stone-400 font-mono-numbers">{prod.sku}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="py-3 px-3">
-                      <div className="text-stone-700">{prod.bottleSize}</div>
+                      <div className="text-stone-700">{formatBottleSizeDisplay(prod.bottleSize)}</div>
                       <div className="text-red-600 font-bold tracking-tight text-[11px]">
                         {'🌶️'.repeat(prod.heatLevel)}
                       </div>
@@ -573,7 +945,7 @@ export const DashboardOverview: React.FC = () => {
             onClick={() => setActiveTab('orders')}
             className="text-xs font-semibold text-amber-800 hover:text-amber-900 flex items-center gap-1 cursor-pointer"
           >
-            <span>View All ({orders.length})</span>
+            <span>View All ({periodOrders.length})</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

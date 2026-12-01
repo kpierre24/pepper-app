@@ -15,6 +15,7 @@ import { ProductModal } from './components/ProductModal';
 import { CustomerModal } from './components/CustomerModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { LogBatchModal } from './components/LogBatchModal';
+import { MonthlyCloseModal } from './components/MonthlyCloseModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const MainContent: React.FC = () => {
@@ -38,6 +39,7 @@ const MainContent: React.FC = () => {
       <CustomerModal />
       <InvoiceModal />
       <LogBatchModal />
+      <MonthlyCloseModal />
     </main>
   );
 };

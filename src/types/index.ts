@@ -3,6 +3,7 @@ export type HeatLevel = 1 | 2 | 3 | 4 | 5;
 export type BottleSize =
   | '125 ml (4.2 fl oz)'
   | '250 ml (8.4 fl oz)'
+  | '500 ml (16.9 fl oz)'
   | '5 oz (148ml)'
   | '10 oz (296ml)'
   | '16 oz (473ml)'
@@ -27,7 +28,7 @@ export interface Product {
   bottleSize: BottleSize;
   costBreakdown: CostBreakdown;
   productionCost: number; // sum of costBreakdown
-  retailPrice: number; // retail selling price ($25)
+  retailPrice: number; // retail selling price ($15 / $25 / $45)
   wholesalePrice: number; // wholesale price
   inventoryCount: number; // current bottles in stock
   minStockAlert: number; // restock threshold
@@ -99,6 +100,12 @@ export interface Order {
   createdAt: string;
   fulfilledAt?: string;
   dueDate?: string;
+  batchCode?: string;
+  paidAt?: string;
+  tags?: string[];
+  accountingMonth?: string; // YYYY-MM billing/evaluation month
+  carriedOverFrom?: string; // YYYY-MM source month if carried over unfulfilled
+  closedInMonthId?: string; // MonthlyClose ID if locked into a closed month
 }
 
 export interface CollationSummaryItem {
@@ -146,8 +153,56 @@ export interface Expense {
   amount: number;
   date: string;
   notes?: string;
+  isRecurring?: boolean;
+  recurrenceFrequency?: 'weekly' | 'monthly';
+  nextDueDate?: string;
+  autoPost?: boolean;
   createdAt?: string;
+  accountingMonth?: string; // YYYY-MM billing/evaluation month
+  closedInMonthId?: string; // MonthlyClose ID if locked into a closed month
 }
+
+export type SupplyCategory = 'bottles' | 'caps_seals' | 'labels' | 'ingredients';
+
+export interface SupplyItem {
+  id: string;
+  name: string;
+  category: SupplyCategory;
+  bottleSizeTag?: string;
+  stockCount: number;
+  minStockAlert: number;
+  unit: string;
+  unitCost: number;
+  supplier?: string;
+  notes?: string;
+}
+
+export interface MonthlyClose {
+  id: string; // e.g. "close-2026-11"
+  month: string; // YYYY-MM e.g. "2026-11"
+  label: string; // e.g. "November 2026"
+  nextMonth: string; // YYYY-MM e.g. "2026-12"
+  closedAt: string; // ISO timestamp
+  fulfilledOrdersCount: number;
+  cancelledOrdersCount: number;
+  carriedOverOrdersCount: number;
+  carriedOverOrderIds: string[];
+  carriedOverOrderNumbers: string[];
+  carriedOverValue: number;
+  bottlesSold: number;
+  grossRevenue: number;
+  productionCost: number;
+  grossProfit: number;
+  totalExpenses: number;
+  netProfit: number;
+  profitMarginPercent: number;
+  netMarginPercent: number;
+  unpaidFulfilledValue: number;
+  expensesCount: number;
+  notes?: string;
+}
+
+export type PlanningConfigId = 'income_forecast' | 'cashflow_3yr' | 'monthly_ledger';
 
 export type ActiveTab =
   | 'overview'

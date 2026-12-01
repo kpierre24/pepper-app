@@ -9,15 +9,23 @@ import {
   Sparkles,
   Lock,
   AlertCircle,
+  Snowflake,
 } from 'lucide-react';
 import { ConfirmationModal } from './ConfirmationModal';
+import { ProductLabelThumb } from './ProductLabelThumb';
+import { LABEL_UNIT_COST, formatBottleSizeDisplay } from '../data/labelAssets';
 
 export const OrderModal: React.FC = () => {
   const {
     products,
     customers,
+    batches,
     isNewOrderModalOpen,
     setIsNewOrderModalOpen,
+    preselectedCustomerId,
+    setPreselectedCustomerId,
+    preselectedProductId,
+    setPreselectedProductId,
     editingOrder,
     setEditingOrder,
     addOrder,
@@ -38,17 +46,39 @@ export const OrderModal: React.FC = () => {
   const [status, setStatus] = useState<OrderStatus>('pending');
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('pending');
   const [dueDate, setDueDate] = useState('');
+  const [batchCode, setBatchCode] = useState('');
   const [notes, setNotes] = useState('');
   const [discount, setDiscount] = useState<number>(0);
   const [deliveryFee, setDeliveryFee] = useState<number>(0);
+  const [tags, setTags] = useState<string[]>([]);
+  const [customTagInput, setCustomTagInput] = useState('');
 
   // Line items
   const [items, setItems] = useState<OrderItem[]>([]);
+
+  const selectedCustomer = customers.find((c) => c.id === customerId);
+  const isWholesaleCustomer = selectedCustomer?.type === 'wholesale';
 
   const isLockedTerminal =
     Boolean(editingOrder) && editingOrder?.status === 'cancelled';
   const isEditingFulfilled =
     Boolean(editingOrder) && editingOrder?.status === 'fulfilled';
+
+  const toggleTag = (t: string) => {
+    if (tags.includes(t)) {
+      setTags(tags.filter((x) => x !== t));
+    } else {
+      setTags([...tags, t]);
+    }
+  };
+
+  const addCustomTag = () => {
+    const trimmed = customTagInput.trim();
+    if (trimmed && !tags.includes(trimmed)) {
+      setTags([...tags, trimmed]);
+      setCustomTagInput('');
+    }
+  };
 
   // When opening modal for edit or new
   useEffect(() => {
@@ -63,20 +93,24 @@ export const OrderModal: React.FC = () => {
       setStatus(editingOrder.status);
       setPaymentStatus(editingOrder.paymentStatus);
       setDueDate(editingOrder.dueDate || '');
+      setBatchCode(editingOrder.batchCode || '');
       setNotes(editingOrder.notes || '');
       setDiscount(editingOrder.discount);
       setDeliveryFee(editingOrder.deliveryFee);
       setItems(editingOrder.items);
-    } else {
-      if (customers.length > 0) {
-        const firstCust = customers[0];
-        setCustomerId(firstCust.id);
-        setCustomerName(firstCust.name);
-        setCustomerPhone(firstCust.phone);
-        setCustomerEmail(firstCust.email);
-        setDeliveryAddress(
-          [firstCust.address, firstCust.city].filter(Boolean).join(', ')
-        );
+      setTags(editingOrder.tags || []);
+    } else if (isNewOrderModalOpen) {
+      const initialCust =
+        (preselectedCustomerId && customers.find((c) => c.id === preselectedCustomerId)) ||
+        customers[0] ||
+        null;
+
+      if (initialCust) {
+        setCustomerId(initialCust.id);
+        setCustomerName(initialCust.name);
+        setCustomerPhone(initialCust.phone);
+        setCustomerEmail(initialCust.email);
+        setDeliveryAddress([initialCust.address, initialCust.city].filter(Boolean).join(', '));
       } else {
         setCustomerId('');
         setCustomerName('');
@@ -85,16 +119,23 @@ export const OrderModal: React.FC = () => {
         setDeliveryAddress('');
       }
 
+      const initialWholesale = initialCust?.type === 'wholesale';
+
       setDeliveryMethod('local_delivery');
       setStatus('pending');
       setPaymentStatus('pending');
       setDueDate('');
+      setBatchCode(batches[0]?.batchCode || '');
       setNotes('');
       setDiscount(0);
       setDeliveryFee(0);
+      setTags(initialWholesale ? ['Wholesale'] : ['Retail']);
 
       if (products.length > 0) {
-        const p = products[0];
+        const p =
+          (preselectedProductId && products.find((prod) => prod.id === preselectedProductId)) ||
+          products[0];
+        const unitPrice = initialWholesale ? p.wholesalePrice : p.retailPrice;
         setItems([
           {
             productId: p.id,
@@ -102,35 +143,72 @@ export const OrderModal: React.FC = () => {
             bottleSize: p.bottleSize,
             heatLevel: p.heatLevel,
             quantity: 3,
-            unitPrice: p.retailPrice,
+            unitPrice,
             unitProductionCost: p.productionCost,
-            subtotal: p.retailPrice * 3,
-            subtotalCost: p.productionCost * 3,
-            subtotalProfit: (p.retailPrice - p.productionCost) * 3,
+            subtotal: Number((unitPrice * 3).toFixed(2)),
+            subtotalCost: Number((p.productionCost * 3).toFixed(2)),
+            subtotalProfit: Number(((unitPrice - p.productionCost) * 3).toFixed(2)),
           },
         ]);
       } else {
         setItems([]);
       }
     }
-  }, [editingOrder, isNewOrderModalOpen, customers, products]);
+  }, [editingOrder, isNewOrderModalOpen, preselectedCustomerId, preselectedProductId]);
 
   const handleCustomerChange = (cId: string) => {
     setCustomerId(cId);
     const selected = customers.find((c) => c.id === cId);
+    const nextWholesale = selected?.type === 'wholesale';
+
     if (selected) {
       setCustomerName(selected.name);
       setCustomerPhone(selected.phone);
       setCustomerEmail(selected.email);
       setDeliveryAddress([selected.address, selected.city].filter(Boolean).join(', '));
     }
+
+    // Automatically re-price existing items to match customer's retail vs wholesale tier
+    setItems((prev) =>
+      prev.map((item) => {
+        let nextUnitPrice = item.unitPrice;
+        if (item.isBundle) {
+          const is500 = item.bottleSize.includes('500');
+          const is250 = item.bottleSize.includes('250');
+          nextUnitPrice = is500
+            ? nextWholesale
+              ? 90
+              : 120
+            : is250
+            ? nextWholesale
+              ? 50
+              : 68
+            : nextWholesale
+            ? 32
+            : 40;
+        } else {
+          const matchedProd = products.find((p) => p.id === item.productId);
+          if (matchedProd) {
+            nextUnitPrice = nextWholesale ? matchedProd.wholesalePrice : matchedProd.retailPrice;
+          }
+        }
+        const subtotal = Number((item.quantity * nextUnitPrice).toFixed(2));
+        const subtotalCost = Number((item.quantity * item.unitProductionCost).toFixed(2));
+        return {
+          ...item,
+          unitPrice: nextUnitPrice,
+          subtotal,
+          subtotalCost,
+          subtotalProfit: Number((subtotal - subtotalCost).toFixed(2)),
+        };
+      })
+    );
   };
 
   const addItemRow = () => {
     if (products.length === 0) return;
     const p = products[0];
-    const isWholesale = customers.find((c) => c.id === customerId)?.type === 'wholesale';
-    const price = isWholesale ? p.wholesalePrice : p.retailPrice;
+    const price = isWholesaleCustomer ? p.wholesalePrice : p.retailPrice;
 
     setItems((prev) => [
       ...prev,
@@ -149,10 +227,12 @@ export const OrderModal: React.FC = () => {
     ]);
   };
 
-  // Feature 3: Add Tropical Trio Bundle (3-Sauce Set)
-  const addTrioBundleRow = () => {
-    const standard125 = products.filter((p) => p.bottleSize === '125 ml (4.2 fl oz)');
-    const trioProducts = (standard125.length >= 3 ? standard125 : products).slice(0, 3);
+  // Add Tropical Trio Bundle (3-Sauce Set in 125 ml, 250 ml or 500 ml)
+  const addTrioBundleRow = (
+    targetSize: '125 ml (4.2 fl oz)' | '250 ml (8.4 fl oz)' | '500 ml (16.9 fl oz)'
+  ) => {
+    const sizedProducts = products.filter((p) => p.bottleSize === targetSize);
+    const trioProducts = (sizedProducts.length >= 3 ? sizedProducts : products).slice(0, 3);
     if (trioProducts.length === 0) return;
 
     const bundleComponents: BundleComponent[] = trioProducts.map((p) => ({
@@ -161,8 +241,19 @@ export const OrderModal: React.FC = () => {
       quantityPerBundle: 1,
     }));
 
-    const isWholesale = customers.find((c) => c.id === customerId)?.type === 'wholesale';
-    const unitPrice = isWholesale ? 45.0 : 65.0;
+    const is500 = targetSize.includes('500');
+    const is250 = targetSize.includes('250');
+    const unitPrice = is500
+      ? isWholesaleCustomer
+        ? 90.0
+        : 120.0
+      : is250
+      ? isWholesaleCustomer
+        ? 50.0
+        : 68.0
+      : isWholesaleCustomer
+      ? 32.0
+      : 40.0;
     const unitProductionCost = Number(
       trioProducts.reduce((sum, p) => sum + p.productionCost, 0).toFixed(2)
     );
@@ -171,9 +262,17 @@ export const OrderModal: React.FC = () => {
     setItems((prev) => [
       ...prev,
       {
-        productId: 'bundle-tropical-trio',
-        productName: 'Tropical Trio Bundle (3-Sauce Set)',
-        bottleSize: '125 ml (4.2 fl oz)',
+        productId: is500
+          ? 'bundle-tropical-trio-500'
+          : is250
+          ? 'bundle-tropical-trio-250'
+          : 'bundle-tropical-trio',
+        productName: is500
+          ? 'Tropical Trio Bundle — 500 ml (3-Sauce Set)'
+          : is250
+          ? 'Tropical Trio Bundle — 250 ml (3-Sauce Set)'
+          : 'Tropical Trio Bundle — 125 ml (3-Sauce Set)',
+        bottleSize: targetSize,
         heatLevel: 4,
         quantity: 1,
         unitPrice,
@@ -225,9 +324,22 @@ export const OrderModal: React.FC = () => {
   const totalGrossProfit = total - totalProductionCost;
   const profitMarginPercent = total > 0 ? (totalGrossProfit / total) * 100 : 0;
   const totalBottles = getOrderBottleCount({ items });
+  const totalLabelCost = totalBottles * LABEL_UNIT_COST;
+  const hasCoconutBlaze = items.some(
+    (item) =>
+      item.productName.toLowerCase().includes('coconut') ||
+      Boolean(
+        item.isBundle &&
+          item.bundleComponents?.some((bc) =>
+            bc.productName.toLowerCase().includes('coconut')
+          )
+      )
+  );
 
   const handleClose = () => {
     setIsNewOrderModalOpen(false);
+    setPreselectedCustomerId(null);
+    setPreselectedProductId(null);
     setEditingOrder(null);
   };
 
@@ -244,6 +356,11 @@ export const OrderModal: React.FC = () => {
       setFormError('Please add at least one pepper sauce item or bundle to the order.');
       return;
     }
+
+    const paidAt =
+      paymentStatus === 'paid'
+        ? editingOrder?.paidAt || new Date().toISOString()
+        : undefined;
 
     const orderData = {
       customerId: customerId || 'cust-walkin',
@@ -263,8 +380,11 @@ export const OrderModal: React.FC = () => {
       profitMarginPercent: Number(profitMarginPercent.toFixed(2)),
       status,
       paymentStatus,
+      paidAt,
+      batchCode: batchCode.trim() || undefined,
       notes: notes.trim(),
       dueDate: dueDate || undefined,
+      tags,
     };
 
     if (editingOrder) {
@@ -429,18 +549,39 @@ export const OrderModal: React.FC = () => {
           {/* Items & Bottles Picker */}
           <div className="space-y-3 pt-4 border-t border-stone-200">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                2. Pepper Sauce Items ({totalBottles} total bottles)
-              </h4>
+              <div className="flex items-center gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                  2. Pepper Sauce Items ({totalBottles} total bottles)
+                </h4>
+                <span className="text-[11px] font-semibold text-stone-600">
+                  · {isWholesaleCustomer ? 'Wholesale Pricing Active' : 'Retail Pricing Active'}
+                </span>
+              </div>
               {!isLockedTerminal && (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={addTrioBundleRow}
+                    onClick={() => addTrioBundleRow('125 ml (4.2 fl oz)')}
                     className="text-xs font-bold text-amber-950 bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-200 hover:to-yellow-200 border border-amber-400 px-3 py-1 rounded-lg flex items-center gap-1 cursor-pointer shadow-xs transition"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-red-700" />
-                    <span>+ Tropical Trio Bundle ($65)</span>
+                    <span>+ 125 ml Trio ({isWholesaleCustomer ? '$32' : '$40'})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addTrioBundleRow('250 ml (8.4 fl oz)')}
+                    className="text-xs font-bold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-400 px-3 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                    <span>+ 250 ml Trio ({isWholesaleCustomer ? '$50' : '$68'})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addTrioBundleRow('500 ml (16.9 fl oz)')}
+                    className="text-xs font-bold text-amber-950 bg-orange-100 hover:bg-orange-200 border border-orange-300 px-3 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-red-700" />
+                    <span>+ 500 ml Trio ({isWholesaleCustomer ? '$90' : '$120'})</span>
                   </button>
                   <button
                     type="button"
@@ -470,34 +611,41 @@ export const OrderModal: React.FC = () => {
                     }`}
                   >
                     {/* Sauce / Bundle selection */}
-                    <div className="col-span-12 sm:col-span-5">
-                      <label className="block text-[10px] text-stone-500 mb-0.5">
-                        {item.isBundle ? 'Combo Gift Set (3 Bottles / Set)' : 'Sauce Flavor'}
-                      </label>
-                      {item.isBundle ? (
-                        <div className="bg-white border border-amber-300 rounded-lg px-2.5 py-1.5">
-                          <div className="font-bold text-amber-950">{item.productName}</div>
-                          <div className="text-[10px] text-amber-800 mt-0.5">
-                            Includes:{' '}
-                            {item.bundleComponents
-                              ?.map((bc) => `${bc.quantityPerBundle}x ${bc.productName}`)
-                              .join(' + ')}
+                    <div className="col-span-12 sm:col-span-5 flex items-center gap-2.5">
+                      <ProductLabelThumb
+                        productName={item.productName}
+                        isBundle={item.isBundle}
+                        size="xs"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <label className="block text-[10px] text-stone-500 mb-0.5">
+                          {item.isBundle ? 'Combo Gift Set (3 Bottles / Set)' : 'Sauce Flavor'}
+                        </label>
+                        {item.isBundle ? (
+                          <div className="bg-white border border-amber-300 rounded-lg px-2.5 py-1.5">
+                            <div className="font-bold text-amber-950">{item.productName}</div>
+                            <div className="text-[10px] text-amber-800 mt-0.5">
+                              Includes:{' '}
+                              {item.bundleComponents
+                                ?.map((bc) => `${bc.quantityPerBundle}x ${bc.productName}`)
+                                .join(' + ')}
+                            </div>
                           </div>
-                        </div>
-                      ) : (
-                        <select
-                          disabled={isLockedTerminal}
-                          value={item.productId}
-                          onChange={(e) => updateItem(idx, { productId: e.target.value })}
-                          className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 font-bold text-stone-900 disabled:opacity-60"
-                        >
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.bottleSize}) - ${p.retailPrice.toFixed(2)}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                        ) : (
+                          <select
+                            disabled={isLockedTerminal}
+                            value={item.productId}
+                            onChange={(e) => updateItem(idx, { productId: e.target.value })}
+                            className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 font-bold text-stone-900 disabled:opacity-60"
+                          >
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} ({formatBottleSizeDisplay(p.bottleSize)}) - ${p.retailPrice.toFixed(2)}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
                     </div>
 
                     {/* Quantity */}
@@ -624,15 +772,36 @@ export const OrderModal: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-stone-600 font-medium mb-1">Due / Delivery Date</label>
-                <input
-                  type="date"
-                  disabled={isLockedTerminal}
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg disabled:opacity-60"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-stone-600 font-medium mb-1">Due / Delivery Date</label>
+                  <input
+                    type="date"
+                    disabled={isLockedTerminal}
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-600 font-medium mb-1">Batch Lot Code</label>
+                  <input
+                    type="text"
+                    list="cooked-batch-codes"
+                    disabled={isLockedTerminal}
+                    value={batchCode}
+                    onChange={(e) => setBatchCode(e.target.value)}
+                    placeholder="e.g. GF-261115-01"
+                    className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-mono-numbers disabled:opacity-60"
+                  />
+                  <datalist id="cooked-batch-codes">
+                    {batches.map((b) => (
+                      <option key={b.id} value={b.batchCode}>
+                        {b.productName} (Best By {b.bestByDate})
+                      </option>
+                    ))}
+                  </datalist>
+                </div>
               </div>
 
               <div>
@@ -645,6 +814,75 @@ export const OrderModal: React.FC = () => {
                   placeholder="e.g. Extra heat batch, gift wrap, leave on porch"
                   className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg disabled:opacity-60"
                 />
+              </div>
+
+              <div>
+                <label className="block text-stone-600 font-medium mb-1">Order Tags (Gift, Urgent, VIP, etc.)</label>
+                <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                  {['Urgent', 'Gift', 'Repeat Customer', 'VIP', 'Wholesale', 'Event'].map((preset) => {
+                    const isSelected = tags.includes(preset);
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={isLockedTerminal}
+                        onClick={() => toggleTag(preset)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition ${
+                          isSelected
+                            ? 'bg-amber-900 text-amber-50 border border-amber-900'
+                            : 'bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-300'
+                        }`}
+                      >
+                        {isSelected ? '✓ ' : '+ '}{preset}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    disabled={isLockedTerminal}
+                    value={customTagInput}
+                    onChange={(e) => setCustomTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCustomTag();
+                      }
+                    }}
+                    placeholder="Type custom tag and press Add..."
+                    className="flex-1 px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLockedTerminal}
+                    onClick={addCustomTag}
+                    className="px-3 py-1.5 bg-stone-800 hover:bg-stone-900 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                  >
+                    Add Tag
+                  </button>
+                </div>
+                {tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {tags.map((t) => (
+                      <span
+                        key={t}
+                        className="inline-flex items-center gap-1 bg-amber-50 border border-amber-300 text-amber-950 px-2 py-0.5 rounded-md text-[11px] font-bold"
+                      >
+                        <span>{t}</span>
+                        {!isLockedTerminal && (
+                          <button
+                            type="button"
+                            onClick={() => setTags(tags.filter((x) => x !== t))}
+                            className="text-amber-800 hover:text-red-700 font-bold ml-0.5 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -685,6 +923,10 @@ export const OrderModal: React.FC = () => {
 
                 <div className="bg-emerald-50/80 p-3 rounded-xl border border-emerald-200 space-y-1 font-mono-numbers">
                   <div className="flex justify-between text-stone-600 text-[11px]">
+                    <span>Bottle Labels ({totalBottles} × ${LABEL_UNIT_COST.toFixed(2)}):</span>
+                    <span>${totalLabelCost.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-stone-600 text-[11px]">
                     <span>Total Production Cost:</span>
                     <span>${totalProductionCost.toFixed(2)}</span>
                   </div>
@@ -697,6 +939,15 @@ export const OrderModal: React.FC = () => {
                     <span>{profitMarginPercent.toFixed(1)}%</span>
                   </div>
                 </div>
+
+                {hasCoconutBlaze && (
+                  <div className="bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 text-[11px] text-sky-900 flex items-center gap-1.5">
+                    <Snowflake className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                    <span>
+                      <strong>Cold-Pack Note:</strong> Coconut Blaze label requires refrigeration.
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="mt-4 flex items-center justify-between gap-3 pt-3 border-t border-stone-200">

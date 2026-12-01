@@ -29,13 +29,18 @@ import {
 import { PWAInstallButton } from './PWAInstallButton';
 import { AndroidInstallModal } from './AndroidInstallModal';
 import { ConfirmationModal } from './ConfirmationModal';
+import { formatMonthShort } from '../utils/accountingPeriod';
 
 export const Header: React.FC = () => {
   const {
     activeTab,
     setActiveTab,
     setIsNewOrderModalOpen,
+    setPreselectedCustomerId,
+    setEditingOrder,
     pendingCollation,
+    orders,
+    selectedPeriod,
     totalStats,
     resetToDefaultData,
     exportDataJSON,
@@ -55,6 +60,11 @@ export const Header: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const totalPendingBottles = pendingCollation.reduce((acc, item) => acc + item.totalBottlesOrdered, 0);
+  const liveActiveOrdersCount = orders.filter(
+    (o) => o.status === 'pending' || o.status === 'in_production' || o.status === 'ready'
+  ).length;
+  const periodLabelShort =
+    selectedPeriod === 'all' ? 'All-Time' : formatMonthShort(selectedPeriod);
 
   const showToast = (text: string, isError = false) => {
     setToastMessage({ text, isError });
@@ -80,55 +90,75 @@ export const Header: React.FC = () => {
     e.target.value = '';
   };
 
-  const navItems: { tab: ActiveTab; label: string; icon: React.ReactNode; badge?: number | string }[] = [
+  type NavItem = {
+    tab: ActiveTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number | string;
+    group: 'operations' | 'finance';
+  };
+
+  const navItems: NavItem[] = [
     {
       tab: 'overview',
-      label: 'Overview & Profit',
+      label: 'Overview',
       icon: <LayoutDashboard className="w-4 h-4" />,
+      group: 'operations',
     },
     {
       tab: 'collate',
       label: 'Collate Orders',
       icon: <Layers className="w-4 h-4" />,
       badge: totalPendingBottles > 0 ? `${totalPendingBottles} btls` : undefined,
+      group: 'operations',
     },
     {
       tab: 'orders',
       label: 'Orders',
       icon: <ShoppingBag className="w-4 h-4" />,
-      badge: totalStats.pendingOrdersCount > 0 ? totalStats.pendingOrdersCount : undefined,
+      badge: liveActiveOrdersCount > 0 ? liveActiveOrdersCount : undefined,
+      group: 'operations',
     },
     {
       tab: 'products',
-      label: 'Sauce Catalog & Cost',
+      label: 'Catalog & Supplies',
       icon: <Package className="w-4 h-4" />,
+      group: 'operations',
     },
     {
       tab: 'customers',
       label: 'Customers',
       icon: <Users className="w-4 h-4" />,
+      group: 'operations',
     },
     {
       tab: 'expenses',
       label: 'Expenses',
       icon: <Receipt className="w-4 h-4" />,
+      group: 'operations',
     },
     {
       tab: 'pricing_calc',
-      label: 'Batch Cost Simulator',
+      label: 'Cost Simulator',
       icon: <Calculator className="w-4 h-4" />,
+      group: 'finance',
     },
     {
       tab: 'forecast',
       label: 'Income Forecast',
       icon: <LineChart className="w-4 h-4" />,
+      group: 'finance',
     },
     {
       tab: 'cashflow',
       label: 'Cash Flow (3-Yr)',
       icon: <FileSpreadsheet className="w-4 h-4" />,
+      group: 'finance',
     },
   ];
+
+  const opsNavItems = navItems.filter((n) => n.group === 'operations');
+  const financeNavItems = navItems.filter((n) => n.group === 'finance');
 
   return (
     <header className="bg-amber-950 text-stone-100 border-b border-amber-900/60 sticky top-0 z-30 shadow-md">
@@ -136,7 +166,7 @@ export const Header: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-red-500 via-amber-600 to-amber-700 flex items-center justify-center shadow-inner shadow-amber-900 border border-amber-500/40 text-amber-100 flex-shrink-0">
-            <Flame className="w-6 h-6 text-amber-200 fill-amber-300 animate-pulse" />
+            <Flame className="w-6 h-6 text-amber-200 fill-amber-300" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -159,7 +189,7 @@ export const Header: React.FC = () => {
             <TrendingUp className="w-4 h-4 text-emerald-400" />
             <div>
               <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-semibold">
-                Net Profit
+                {periodLabelShort} Net Profit
               </span>
               <span
                 className={`font-bold text-sm font-mono-numbers ${
@@ -231,8 +261,12 @@ export const Header: React.FC = () => {
 
           {/* Quick Add Button */}
           <button
-            onClick={() => setIsNewOrderModalOpen(true)}
-            className="flex items-center gap-1.5 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white text-xs sm:text-sm font-semibold px-3 sm:px-4 py-2 rounded-lg shadow-sm border border-red-400/30 transition-all transform active:scale-95 cursor-pointer"
+            onClick={() => {
+              setEditingOrder(null);
+              setPreselectedCustomerId(null);
+              setIsNewOrderModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white text-xs sm:text-sm font-semibold px-3 sm:px-4 py-2 rounded-lg shadow-sm border border-red-400/30 transition-all transform active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>New Order</span>
@@ -381,37 +415,67 @@ export const Header: React.FC = () => {
         </div>
       )}
 
-      {/* Navigation Bar */}
+      {/* Grouped Navigation Bar: Operations | Planning & Finance */}
       <div className="bg-amber-950/90 border-t border-amber-900/50 overflow-x-auto scrollbar-none">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex space-x-1 sm:space-x-2 py-1.5">
-          {navItems.map((item) => {
-            const isActive = activeTab === item.tab;
-            return (
-              <button
-                key={item.tab}
-                onClick={() => setActiveTab(item.tab)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'bg-amber-800 text-amber-100 shadow-sm border border-amber-600/40 font-semibold'
-                    : 'text-amber-300/70 hover:text-amber-100 hover:bg-amber-900/40'
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-                {item.badge && (
-                  <span
-                    className={`ml-1 text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
-                      item.tab === 'collate'
-                        ? 'bg-red-500 text-white animate-pulse'
-                        : 'bg-amber-700/80 text-amber-200'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 py-1.5">
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="hidden lg:inline text-[10px] font-semibold uppercase tracking-wider text-amber-400/70 pr-1.5 whitespace-nowrap">
+              Operations
+            </span>
+            {opsNavItems.map((item) => {
+              const isActive = activeTab === item.tab;
+              return (
+                <button
+                  key={item.tab}
+                  onClick={() => setActiveTab(item.tab)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'bg-amber-800 text-amber-100 shadow-sm border border-amber-600/40 font-semibold'
+                      : 'text-amber-300/80 hover:text-amber-100 hover:bg-amber-900/40'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`ml-0.5 text-[10px] px-1.5 py-0.5 rounded font-bold tabular-nums ${
+                        item.tab === 'collate'
+                          ? 'bg-red-600 text-white'
+                          : 'bg-amber-700/80 text-amber-100'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="h-5 w-px bg-amber-800/80 mx-1.5 shrink-0" aria-hidden="true" />
+
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="hidden lg:inline text-[10px] font-semibold uppercase tracking-wider text-amber-400/70 pr-1.5 whitespace-nowrap">
+              Planning &amp; Finance
+            </span>
+            {financeNavItems.map((item) => {
+              const isActive = activeTab === item.tab;
+              return (
+                <button
+                  key={item.tab}
+                  onClick={() => setActiveTab(item.tab)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'bg-amber-800 text-amber-100 shadow-sm border border-amber-600/40 font-semibold'
+                      : 'text-amber-300/80 hover:text-amber-100 hover:bg-amber-900/40'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </header>

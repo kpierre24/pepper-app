@@ -197,7 +197,14 @@ function csvCell(val: string | number): string {
 }
 
 export const ProjectedCashFlowView: React.FC = () => {
-  const { orders, products, expenses } = useApp();
+  const {
+    orders,
+    products,
+    expenses,
+    user,
+    cloudPlanningConfigs,
+    savePlanningConfig,
+  } = useApp();
 
   const anchorYear = useMemo(() => new Date().getFullYear(), []);
   const anchorMonth = 10; // November (0-indexed)
@@ -210,6 +217,7 @@ export const ProjectedCashFlowView: React.FC = () => {
     let novPendingSales = 0;
     let novOrderCount = 0;
     let priorOpenReceivables = 0;
+    let priorPaidInNovReceivables = 0;
     let totalAllSales = 0;
     let totalAllCogs = 0;
     let totalCreditOrdersRevenue = 0;
@@ -242,8 +250,19 @@ export const ProjectedCashFlowView: React.FC = () => {
         } else {
           novPendingSales += o.total;
         }
-      } else if (isBeforeCurrentNov && o.paymentStatus === 'pending') {
-        priorOpenReceivables += o.total;
+      } else if (isBeforeCurrentNov) {
+        if (o.paymentStatus === 'pending') {
+          priorOpenReceivables += o.total;
+        } else if (o.paymentStatus === 'paid' && o.paidAt) {
+          const paidDate = new Date(o.paidAt);
+          if (
+            !Number.isNaN(paidDate.getTime()) &&
+            paidDate.getFullYear() === anchorYear &&
+            paidDate.getMonth() === anchorMonth
+          ) {
+            priorPaidInNovReceivables += o.total;
+          }
+        }
       }
     });
 
@@ -296,7 +315,7 @@ export const ProjectedCashFlowView: React.FC = () => {
       novPaidCashSales: Number(novPaidCashSales.toFixed(2)),
       novPendingSales: Number(novPendingSales.toFixed(2)),
       novTotalSales: Number(novTotalSales.toFixed(2)),
-      priorOpenReceivables: Number(priorOpenReceivables.toFixed(2)),
+      priorOpenReceivables: Number((priorOpenReceivables + priorPaidInNovReceivables).toFixed(2)),
       totalAllSales: Number(totalAllSales.toFixed(2)),
       baseMonthlySales,
       materialCogsRatioPct: Number(
@@ -343,13 +362,53 @@ export const ProjectedCashFlowView: React.FC = () => {
     return defaults;
   });
 
+  const lastCloudSerializedRef = useRef<string>('');
+  const skipNextCloudSaveRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const cloudPayload = cloudPlanningConfigs.cashflow_3yr;
+    if (!cloudPayload || typeof cloudPayload !== 'object') return;
+    const incomingJson = JSON.stringify(cloudPayload);
+    if (incomingJson === lastCloudSerializedRef.current) return;
+    lastCloudSerializedRef.current = incomingJson;
+    skipNextCloudSaveRef.current = true;
+    setConfig((prev) => ({
+      ...prev,
+      ...(cloudPayload as Partial<CashFlowConfig>),
+      cellOverrides:
+        (cloudPayload as Partial<CashFlowConfig>).cellOverrides &&
+        typeof (cloudPayload as Partial<CashFlowConfig>).cellOverrides === 'object'
+          ? (cloudPayload as Partial<CashFlowConfig>).cellOverrides!
+          : {},
+      assumptionNotes:
+        (cloudPayload as Partial<CashFlowConfig>).assumptionNotes &&
+        typeof (cloudPayload as Partial<CashFlowConfig>).assumptionNotes === 'object'
+          ? (cloudPayload as Partial<CashFlowConfig>).assumptionNotes!
+          : {},
+    }));
+  }, [cloudPlanningConfigs.cashflow_3yr]);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
     } catch {
       // ignore storage errors
     }
-  }, [config]);
+
+    if (!user) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const payload = config as unknown as Record<string, unknown>;
+      lastCloudSerializedRef.current = JSON.stringify(payload);
+      savePlanningConfig('cashflow_3yr', config.scenario, payload);
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [config, user, savePlanningConfig]);
 
   const [activeYear, setActiveYear] = useState<1 | 2 | 3>(1);
   const [chartScope, setChartScope] = useState<'active_year' | 'all_36'>('active_year');
@@ -588,7 +647,7 @@ export const ProjectedCashFlowView: React.FC = () => {
       utilities: `Kitchen cooking gas, electricity, and cold storage seeded from logged expenses (${fmtMoneyExact(
         effectiveUtilities
       )}/mo).`,
-      operatingSupplies: `Fresh Scotch Bonnets, ginger, pineapple, coconut cream, vinegar, spices, 125 ml & 250 ml glass bottles, caps, and labels estimated at ${config.cogsSuppliesRatioPct}% of monthly sales receipts.`,
+      operatingSupplies: `Fresh Scotch Bonnets, ginger, pineapple, coconut cream, vinegar, spices, 125 ml, 250 ml & 500 ml glass bottles, caps, and labels estimated at ${config.cogsSuppliesRatioPct}% of monthly sales receipts.`,
       officeSupplies: `Shipping boxes, thermal packing slips, ink, and POS/receipt supplies at ${fmtMoneyExact(
         config.monthlyOfficeSupplies
       )}/mo.`,
@@ -977,6 +1036,10 @@ export const ProjectedCashFlowView: React.FC = () => {
             <span>Beginning November {anchorYear}</span>
             <span aria-hidden="true">·</span>
             <span>36-Month Continuous Cash Position</span>
+            <span aria-hidden="true">·</span>
+            <span className={user ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
+              {user ? 'Cloud Synced' : 'Local Saved'}
+            </span>
           </div>
           <h2 className="font-serif-brand text-2xl sm:text-3xl font-bold text-stone-900">
             3-Year Projected Cash Flow Statement

@@ -17,19 +17,37 @@ import {
   ActiveTab,
   ProductionBatch,
   Expense,
+  SupplyItem,
+  PlanningConfigId,
+  MonthlyClose,
 } from '../types';
+import {
+  getCurrentMonthKey,
+  getNextMonthKey,
+  formatMonthLabel,
+  isValidMonthKey,
+  getOrderAccountingMonth,
+  getExpenseAccountingMonth,
+  doesOrderBelongToPeriod,
+  doesExpenseBelongToPeriod,
+} from '../utils/accountingPeriod';
 import {
   INITIAL_PRODUCTS,
   INITIAL_CUSTOMERS,
   INITIAL_ORDERS,
   OFFERING_250ML_PRODUCTS,
+  OFFERING_500ML_PRODUCTS,
+  OFFERING_500ML_SUPPLIES,
+  INITIAL_SUPPLIES,
 } from '../data/seedData';
+import { getProductLabelMeta, LABEL_UNIT_COST } from '../data/labelAssets';
 import confetti from 'canvas-confetti';
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   query,
@@ -55,6 +73,29 @@ export interface LogBatchInput {
   bestByDate: string;
   notes?: string;
   updateProductCost?: boolean;
+  deductPackaging?: boolean;
+}
+
+export interface MonthlyClosePreview {
+  closingMonth: string;
+  closingLabel: string;
+  nextMonth: string;
+  nextLabel: string;
+  alreadyClosed: boolean;
+  fulfilledOrders: Order[];
+  cancelledOrders: Order[];
+  carryOverOrders: Order[];
+  closingExpenses: Expense[];
+  bottlesSold: number;
+  grossRevenue: number;
+  productionCost: number;
+  grossProfit: number;
+  totalExpenses: number;
+  netProfit: number;
+  profitMarginPercent: number;
+  netMarginPercent: number;
+  unpaidFulfilledValue: number;
+  carriedOverValue: number;
 }
 
 interface AppContextType {
@@ -63,6 +104,7 @@ interface AppContextType {
   orders: Order[];
   batches: ProductionBatch[];
   expenses: Expense[];
+  supplies: SupplyItem[];
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
 
@@ -76,11 +118,25 @@ interface AppContextType {
   signOutUser: () => Promise<void>;
   uploadLocalToCloud: () => Promise<void>;
 
+  // Synced Planning Configs (Income Forecast & 3-Yr Cash Flow)
+  cloudPlanningConfigs: Partial<Record<PlanningConfigId, Record<string, unknown>>>;
+  savePlanningConfig: (
+    planId: PlanningConfigId,
+    scenario: string,
+    payload: Record<string, unknown>
+  ) => void;
+
   // Product CRUD
   addProduct: (product: Omit<Product, 'id'>) => Product;
   updateProduct: (id: string, updates: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
   adjustStock: (id: string, delta: number) => void;
+
+  // Packaging & Raw Supply CRUD
+  addSupply: (supply: Omit<SupplyItem, 'id'>) => SupplyItem;
+  updateSupply: (id: string, updates: Partial<SupplyItem>) => void;
+  deleteSupply: (id: string) => void;
+  adjustSupplyStock: (id: string, delta: number) => void;
 
   // Batch Production CRUD
   logBatch: (input: LogBatchInput) => ProductionBatch | null;
@@ -98,14 +154,28 @@ interface AppContextType {
   updateOrderStatus: (id: string, status: OrderStatus) => void;
   batchUpdateOrderStatus: (orderIds: string[], status: OrderStatus) => void;
   fulfillOrder: (id: string) => void;
+  markOrderPaid: (id: string) => void;
+  attachOrderBatchCode: (id: string, batchCode: string) => void;
 
   // Expense CRUD
   addExpense: (expense: Omit<Expense, 'id' | 'createdAt'>) => Expense;
   updateExpense: (id: string, updates: Partial<Expense>) => void;
   deleteExpense: (id: string) => void;
+  postDueRecurringExpenses: (forceIds?: string[]) => number;
 
-  // Collation & Analytics
+  // Collation & Analytics (scoped to selectedPeriod for monthly evaluation)
   pendingCollation: CollationSummaryItem[];
+  monthlyCloses: MonthlyClose[];
+  activeMonth: string;
+  selectedPeriod: string;
+  setSelectedPeriod: (period: string) => void;
+  periodOrders: Order[];
+  periodExpenses: Expense[];
+  isMonthlyCloseModalOpen: boolean;
+  setIsMonthlyCloseModalOpen: (open: boolean) => void;
+  getMonthClosePreview: (closingMonth?: string, nextMonth?: string) => MonthlyClosePreview;
+  closeMonth: (options?: { targetMonth?: string; nextMonth?: string; notes?: string }) => MonthlyClose | null;
+  reopenLastClosedMonth: () => MonthlyClose | null;
   totalStats: {
     totalRevenueFulfilled: number;
     totalCostFulfilled: number;
@@ -120,6 +190,7 @@ interface AppContextType {
     pendingExpectedProfit: number;
     pendingBottlesCount: number;
     totalOrdersCount: number;
+    fulfilledOrdersCount: number;
     inventoryTotalValue: number;
     inventoryTotalBottles: number;
   };
@@ -127,6 +198,14 @@ interface AppContextType {
   // UI Modals helper
   isNewOrderModalOpen: boolean;
   setIsNewOrderModalOpen: (open: boolean) => void;
+  preselectedCustomerId: string | null;
+  setPreselectedCustomerId: (id: string | null) => void;
+  preselectedProductId: string | null;
+  setPreselectedProductId: (id: string | null) => void;
+  openNewOrderForCustomer: (customerId: string) => void;
+  openNewOrderForProduct: (productId: string) => void;
+  scannedStockProductId: string | null;
+  setScannedStockProductId: (id: string | null) => void;
   isNewProductModalOpen: boolean;
   setIsNewProductModalOpen: (open: boolean) => void;
   isNewCustomerModalOpen: boolean;
@@ -155,6 +234,9 @@ const STORAGE_KEYS = {
   ORDERS: 'reneas_artisanal_orders_v2',
   BATCHES: 'reneas_artisanal_batches_v2',
   EXPENSES: 'reneas_artisanal_expenses_v2',
+  SUPPLIES: 'reneas_artisanal_supplies_v1',
+  MONTHLY_CLOSES: 'reneas_artisanal_monthly_closes_v1',
+  ACTIVE_MONTH: 'reneas_artisanal_active_month_v1',
 };
 
 const safeId = (raw: string, prefix: string): string => {
@@ -165,6 +247,21 @@ const safeId = (raw: string, prefix: string): string => {
 const trunc = (val: string | undefined, maxLen: number): string => {
   if (!val) return '';
   return val.slice(0, maxLen);
+};
+
+const isOfflineOrUnavailableError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: string }).code || '';
+  const message = (err as { message?: string }).message || String(err);
+  const lower = message.toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    lower.includes('client is offline') ||
+    lower.includes('offline') ||
+    lower.includes('unavailable') ||
+    lower.includes('could not reach cloud firestore')
+  );
 };
 
 export function expandOrderItemBottles(
@@ -238,60 +335,100 @@ const serializeCustomerForFirestore = (c: Customer, uid: string, isNew: boolean)
   updatedAt: serverTimestamp(),
 });
 
+const finiteNum = (val: unknown, fallback = 0): number => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const VALID_DELIVERY_METHODS = new Set(['pickup', 'local_delivery', 'shipping', 'market_pickup']);
+const VALID_ORDER_STATUSES = new Set(['pending', 'in_production', 'ready', 'fulfilled', 'cancelled']);
+const VALID_PAYMENT_STATUSES = new Set(['paid', 'pending', 'cod']);
+
 const serializeOrderItemForFirestore = (item: OrderItem) => {
   const base: Record<string, unknown> = {
     productId: trunc(item.productId, 128) || 'prod-custom',
     productName: trunc(item.productName, 140) || 'Sauce',
     bottleSize: trunc(item.bottleSize, 40) || '125 ml (4.2 fl oz)',
-    heatLevel: Math.min(5, Math.max(1, Number(item.heatLevel) || 3)),
-    quantity: Math.max(1, Number(item.quantity) || 1),
-    unitPrice: Math.max(0, Number(item.unitPrice) || 0),
-    unitProductionCost: Math.max(0, Number(item.unitProductionCost) || 0),
-    subtotal: Math.max(0, Number(item.subtotal) || 0),
-    subtotalCost: Math.max(0, Number(item.subtotalCost) || 0),
-    subtotalProfit: Number(item.subtotalProfit) || 0,
+    heatLevel: Math.min(5, Math.max(1, finiteNum(item.heatLevel, 3))),
+    quantity: Math.min(10000, Math.max(1, finiteNum(item.quantity, 1))),
+    unitPrice: Math.max(0, finiteNum(item.unitPrice, 0)),
+    unitProductionCost: Math.max(0, finiteNum(item.unitProductionCost, 0)),
+    subtotal: Math.max(0, finiteNum(item.subtotal, 0)),
+    subtotalCost: Math.max(0, finiteNum(item.subtotalCost, 0)),
+    subtotalProfit: finiteNum(item.subtotalProfit, 0),
   };
   if (item.isBundle) {
     base.isBundle = true;
   }
   if (item.bundleComponents && item.bundleComponents.length > 0) {
     base.bundleComponents = item.bundleComponents.slice(0, 10).map((bc) => ({
-      productId: trunc(bc.productId, 128),
-      productName: trunc(bc.productName, 120),
-      quantityPerBundle: Math.max(1, Number(bc.quantityPerBundle) || 1),
+      productId: trunc(bc.productId, 128) || 'prod-custom',
+      productName: trunc(bc.productName, 120) || 'Sauce',
+      quantityPerBundle: Math.max(1, finiteNum(bc.quantityPerBundle, 1)),
     }));
   }
   return base;
 };
 
-const serializeOrderForFirestore = (o: Order, uid: string, isNew: boolean) => ({
-  ownerId: uid,
-  id: safeId(o.id, 'ord'),
-  orderNumber: trunc(o.orderNumber, 40) || `RA-${Date.now()}`,
-  customerId: trunc(o.customerId, 128) || 'cust-walkin',
-  customerName: trunc(o.customerName, 140) || 'Customer',
-  customerPhone: trunc(o.customerPhone, 40),
-  customerEmail: trunc(o.customerEmail, 200),
-  deliveryAddress: trunc(o.deliveryAddress, 300),
-  deliveryMethod: o.deliveryMethod,
-  items: o.items.slice(0, 50).map(serializeOrderItemForFirestore),
-  subtotal: Math.max(0, Number(o.subtotal) || 0),
-  discount: Math.max(0, Number(o.discount) || 0),
-  deliveryFee: Math.max(0, Number(o.deliveryFee) || 0),
-  tax: Math.max(0, Number(o.tax) || 0),
-  total: Math.max(0, Number(o.total) || 0),
-  totalProductionCost: Math.max(0, Number(o.totalProductionCost) || 0),
-  totalGrossProfit: Number(o.totalGrossProfit) || 0,
-  profitMarginPercent: Number(o.profitMarginPercent) || 0,
-  status: o.status,
-  paymentStatus: o.paymentStatus,
-  inventoryDeducted: Boolean(o.inventoryDeducted),
-  notes: trunc(o.notes, 600),
-  dueDate: trunc(o.dueDate, 40),
-  fulfilledAt: trunc(o.fulfilledAt, 60),
-  ...(isNew ? { createdAtIso: trunc(o.createdAt, 60), createdAt: serverTimestamp() } : {}),
-  updatedAt: serverTimestamp(),
-});
+const serializeOrderForFirestore = (o: Order, uid: string, isNew: boolean) => {
+  const safeItems = Array.isArray(o.items) && o.items.length > 0
+    ? o.items.slice(0, 50).map(serializeOrderItemForFirestore)
+    : [
+        {
+          productId: 'prod-custom',
+          productName: 'Artisanal Sauce',
+          bottleSize: '125 ml (4.2 fl oz)',
+          heatLevel: 3,
+          quantity: 1,
+          unitPrice: Math.max(0, finiteNum(o.total, 0)),
+          unitProductionCost: Math.max(0, finiteNum(o.totalProductionCost, 0)),
+          subtotal: Math.max(0, finiteNum(o.total, 0)),
+          subtotalCost: Math.max(0, finiteNum(o.totalProductionCost, 0)),
+          subtotalProfit: finiteNum(o.totalGrossProfit, 0),
+        },
+      ];
+
+  return {
+    ownerId: uid,
+    id: safeId(o.id, 'ord'),
+    orderNumber: trunc(o.orderNumber, 40) || `RA-${Date.now()}`,
+    customerId: trunc(o.customerId, 128) || 'cust-walkin',
+    customerName: trunc(o.customerName, 140) || 'Customer',
+    customerPhone: trunc(o.customerPhone, 40),
+    customerEmail: trunc(o.customerEmail, 200),
+    deliveryAddress: trunc(o.deliveryAddress, 300),
+    deliveryMethod: VALID_DELIVERY_METHODS.has(o.deliveryMethod)
+      ? o.deliveryMethod
+      : 'local_delivery',
+    items: safeItems,
+    subtotal: Math.max(0, finiteNum(o.subtotal, 0)),
+    discount: Math.max(0, finiteNum(o.discount, 0)),
+    deliveryFee: Math.max(0, finiteNum(o.deliveryFee, 0)),
+    tax: Math.max(0, finiteNum(o.tax, 0)),
+    total: Math.max(0, finiteNum(o.total, 0)),
+    totalProductionCost: Math.max(0, finiteNum(o.totalProductionCost, 0)),
+    totalGrossProfit: finiteNum(o.totalGrossProfit, 0),
+    profitMarginPercent: finiteNum(o.profitMarginPercent, 0),
+    status: VALID_ORDER_STATUSES.has(o.status) ? o.status : 'pending',
+    paymentStatus: VALID_PAYMENT_STATUSES.has(o.paymentStatus) ? o.paymentStatus : 'pending',
+    inventoryDeducted: Boolean(o.inventoryDeducted),
+    notes: trunc(o.notes, 600),
+    dueDate: trunc(o.dueDate, 40),
+    fulfilledAt: trunc(o.fulfilledAt, 60),
+    batchCode: trunc(o.batchCode, 60),
+    paidAt: trunc(o.paidAt, 60),
+    tags: Array.isArray(o.tags)
+      ? Array.from(
+          new Set(o.tags.map((t) => trunc(String(t).trim(), 30)).filter(Boolean))
+        ).slice(0, 15)
+      : [],
+    accountingMonth: trunc(o.accountingMonth, 20),
+    carriedOverFrom: trunc(o.carriedOverFrom, 20),
+    closedInMonthId: trunc(o.closedInMonthId, 128),
+    ...(isNew ? { createdAtIso: trunc(o.createdAt, 60), createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  };
+};
 
 const serializeBatchForFirestore = (b: ProductionBatch, uid: string, isNew: boolean) => ({
   ownerId: uid,
@@ -317,23 +454,184 @@ const serializeExpenseForFirestore = (e: Expense, uid: string, isNew: boolean) =
   amount: Math.max(0, Number(e.amount) || 0),
   date: trunc(e.date, 40),
   notes: trunc(e.notes, 500),
+  isRecurring: Boolean(e.isRecurring),
+  ...(e.recurrenceFrequency ? { recurrenceFrequency: e.recurrenceFrequency } : {}),
+  ...(e.nextDueDate ? { nextDueDate: trunc(e.nextDueDate, 40) } : {}),
+  autoPost: Boolean(e.autoPost),
+  accountingMonth: trunc(e.accountingMonth, 20),
+  closedInMonthId: trunc(e.closedInMonthId, 128),
   ...(isNew ? { createdAt: serverTimestamp() } : {}),
   updatedAt: serverTimestamp(),
 });
+
+const serializeMonthlyCloseForFirestore = (mc: MonthlyClose, uid: string, isNew: boolean) => ({
+  ownerId: uid,
+  id: safeId(mc.id, 'close'),
+  month: trunc(mc.month, 20),
+  label: trunc(mc.label, 60) || mc.month,
+  nextMonth: trunc(mc.nextMonth, 20),
+  closedAt: trunc(mc.closedAt, 60) || new Date().toISOString(),
+  fulfilledOrdersCount: Math.max(0, Number(mc.fulfilledOrdersCount) || 0),
+  cancelledOrdersCount: Math.max(0, Number(mc.cancelledOrdersCount) || 0),
+  carriedOverOrdersCount: Math.max(0, Number(mc.carriedOverOrdersCount) || 0),
+  carriedOverOrderIds: Array.isArray(mc.carriedOverOrderIds)
+    ? mc.carriedOverOrderIds.map((x) => trunc(String(x), 128)).filter(Boolean).slice(0, 500)
+    : [],
+  carriedOverOrderNumbers: Array.isArray(mc.carriedOverOrderNumbers)
+    ? mc.carriedOverOrderNumbers.map((x) => trunc(String(x), 40)).filter(Boolean).slice(0, 500)
+    : [],
+  carriedOverValue: Math.max(0, Number(mc.carriedOverValue) || 0),
+  bottlesSold: Math.max(0, Number(mc.bottlesSold) || 0),
+  grossRevenue: Math.max(0, Number(mc.grossRevenue) || 0),
+  productionCost: Math.max(0, Number(mc.productionCost) || 0),
+  grossProfit: Number(mc.grossProfit) || 0,
+  totalExpenses: Math.max(0, Number(mc.totalExpenses) || 0),
+  netProfit: Number(mc.netProfit) || 0,
+  profitMarginPercent: Number(mc.profitMarginPercent) || 0,
+  netMarginPercent: Number(mc.netMarginPercent) || 0,
+  unpaidFulfilledValue: Math.max(0, Number(mc.unpaidFulfilledValue) || 0),
+  expensesCount: Math.max(0, Number(mc.expensesCount) || 0),
+  notes: trunc(mc.notes, 600),
+  ...(isNew ? { createdAt: serverTimestamp() } : {}),
+  updatedAt: serverTimestamp(),
+});
+
+const serializeSupplyForFirestore = (s: SupplyItem, uid: string, isNew: boolean) => ({
+  ownerId: uid,
+  id: safeId(s.id, 'sup'),
+  name: trunc(s.name, 120) || 'Supply Item',
+  category: s.category,
+  bottleSizeTag: trunc(s.bottleSizeTag, 40),
+  stockCount: Math.max(0, Number(s.stockCount) || 0),
+  minStockAlert: Math.max(0, Number(s.minStockAlert) || 0),
+  unit: trunc(s.unit, 30) || 'pcs',
+  unitCost: Math.max(0, Number(s.unitCost) || 0),
+  supplier: trunc(s.supplier, 120),
+  notes: trunc(s.notes, 400),
+  ...(isNew ? { createdAt: serverTimestamp() } : {}),
+  updatedAt: serverTimestamp(),
+});
+
+function sanitizeFirestoreValue(val: unknown): unknown {
+  if (val === undefined) return null;
+  if (val === null || typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return val;
+  }
+  if (Array.isArray(val)) {
+    return val.map(sanitizeFirestoreValue);
+  }
+  if (typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(val as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined) {
+        out[k] = sanitizeFirestoreValue(v);
+      }
+    });
+    return out;
+  }
+  return String(val);
+}
+
+function advanceDateIso(dateStr: string, freq: 'weekly' | 'monthly'): string {
+  const base = new Date(`${dateStr}T12:00:00Z`);
+  if (Number.isNaN(base.getTime())) {
+    const now = new Date();
+    now.setMonth(now.getMonth() + 1);
+    return now.toISOString().split('T')[0];
+  }
+  if (freq === 'weekly') {
+    base.setUTCDate(base.getUTCDate() + 7);
+  } else {
+    base.setUTCMonth(base.getUTCMonth() + 1);
+  }
+  return base.toISOString().split('T')[0];
+}
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [products, setProducts] = useState<Product[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
       if (!saved) return INITIAL_PRODUCTS;
-      const parsed: Product[] = JSON.parse(saved);
+      let parsed: Product[] = JSON.parse(saved);
       const has250ml = parsed.some((p) => p.bottleSize?.includes('250 ml'));
       const migratedFlag = localStorage.getItem('reneas_artisanal_250ml_migrated_v1');
       if (!has250ml && !migratedFlag) {
         localStorage.setItem('reneas_artisanal_250ml_migrated_v1', '1');
         const existingIds = new Set(parsed.map((p) => p.id));
         const additions = OFFERING_250ML_PRODUCTS.filter((p) => !existingIds.has(p.id));
-        return [...parsed, ...additions];
+        parsed = [...parsed, ...additions];
+      }
+      const labelMigratedFlag = localStorage.getItem('reneas_artisanal_label_2usd_v1');
+      if (!labelMigratedFlag) {
+        localStorage.setItem('reneas_artisanal_label_2usd_v1', '1');
+        parsed = parsed.map((p) => {
+          const meta = getProductLabelMeta(p.name, p.image);
+          const nextImage = meta.flavorKey !== 'custom' ? meta.labelImage : p.image;
+          const oldLabel = Number(p.costBreakdown?.label ?? 0);
+          const isLegacyDefaultLabel = Math.abs(oldLabel - 0.9) < 0.01 || Math.abs(oldLabel - 1.1) < 0.01;
+          if (!isLegacyDefaultLabel && p.image === nextImage) return p;
+          const nextCb = isLegacyDefaultLabel
+            ? { ...p.costBreakdown, label: LABEL_UNIT_COST }
+            : p.costBreakdown;
+          const nextCost = Number(
+            (
+              nextCb.peppers +
+              nextCb.bottleAndCap +
+              nextCb.label +
+              nextCb.vinegarAndSpices +
+              nextCb.laborAndOverhead
+            ).toFixed(2)
+          );
+          return {
+            ...p,
+            image: nextImage,
+            costBreakdown: nextCb,
+            productionCost: isLegacyDefaultLabel ? nextCost : p.productionCost,
+          };
+        });
+      }
+      const has500ml = parsed.some((p) => p.bottleSize?.includes('500 ml'));
+      const migrated500Flag = localStorage.getItem('reneas_artisanal_500ml_migrated_v1');
+      if (!has500ml && !migrated500Flag) {
+        localStorage.setItem('reneas_artisanal_500ml_migrated_v1', '1');
+        const existingIds = new Set(parsed.map((p) => p.id));
+        const additions500 = OFFERING_500ML_PRODUCTS.filter((p) => !existingIds.has(p.id));
+        parsed = [...parsed, ...additions500];
+      }
+      const pricing3SizeFlag = localStorage.getItem('reneas_artisanal_3size_pricing_v1');
+      if (!pricing3SizeFlag) {
+        localStorage.setItem('reneas_artisanal_3size_pricing_v1', '1');
+        const core125Ids = new Set(['prod-gf-125', 'prod-pb-125', 'prod-cb-125']);
+        const core250Ids = new Set(['prod-gf-250', 'prod-pb-250', 'prod-cb-250']);
+        parsed = parsed.map((p) => {
+          if (
+            core125Ids.has(p.id) ||
+            (p.bottleSize?.includes('125 ml') && Number(p.retailPrice) === 25)
+          ) {
+            return {
+              ...p,
+              retailPrice: 15.0,
+              wholesalePrice:
+                Number(p.wholesalePrice) >= 15 || Number(p.wholesalePrice) === 16
+                  ? 11.5
+                  : p.wholesalePrice,
+            };
+          }
+          if (
+            core250Ids.has(p.id) ||
+            (p.bottleSize?.includes('250 ml') && Number(p.retailPrice) === 42)
+          ) {
+            return {
+              ...p,
+              retailPrice: 25.0,
+              wholesalePrice:
+                Number(p.wholesalePrice) >= 25 || Number(p.wholesalePrice) === 28
+                  ? 18.0
+                  : p.wholesalePrice,
+            };
+          }
+          return p;
+        });
       }
       return parsed;
     } catch (e) {
@@ -382,6 +680,72 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   });
 
+  const [supplies, setSupplies] = useState<SupplyItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.SUPPLIES);
+      if (!saved) return INITIAL_SUPPLIES;
+      let parsed: SupplyItem[] = JSON.parse(saved);
+      const supLabelFlag = localStorage.getItem('reneas_artisanal_sup_label_2usd_v1');
+      if (!supLabelFlag) {
+        localStorage.setItem('reneas_artisanal_sup_label_2usd_v1', '1');
+        parsed = parsed.map((s) => {
+          if (
+            s.category === 'labels' &&
+            (Math.abs(s.unitCost - 0.9) < 0.01 || Math.abs(s.unitCost - 1.1) < 0.01)
+          ) {
+            return { ...s, unitCost: LABEL_UNIT_COST };
+          }
+          return s;
+        });
+      }
+      const sup500Flag = localStorage.getItem('reneas_artisanal_sup_500ml_v1');
+      if (!sup500Flag) {
+        localStorage.setItem('reneas_artisanal_sup_500ml_v1', '1');
+        const existingSupIds = new Set(parsed.map((s) => s.id));
+        const supAdditions = OFFERING_500ML_SUPPLIES.filter((s) => !existingSupIds.has(s.id));
+        parsed = [...parsed, ...supAdditions];
+      }
+      return parsed;
+    } catch (e) {
+      console.error('Error loading supplies from localStorage', e);
+      return INITIAL_SUPPLIES;
+    }
+  });
+
+  const [cloudPlanningConfigs, setCloudPlanningConfigs] = useState<
+    Partial<Record<PlanningConfigId, Record<string, unknown>>>
+  >({});
+
+  const [monthlyCloses, setMonthlyCloses] = useState<MonthlyClose[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.MONTHLY_CLOSES);
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      console.error('Error loading monthly closes from localStorage', e);
+      return [];
+    }
+  });
+
+  const [activeMonth, setActiveMonthState] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ACTIVE_MONTH);
+      return isValidMonthKey(saved) ? saved : getCurrentMonthKey();
+    } catch {
+      return getCurrentMonthKey();
+    }
+  });
+
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ACTIVE_MONTH);
+      return isValidMonthKey(saved) ? saved : getCurrentMonthKey();
+    } catch {
+      return getCurrentMonthKey();
+    }
+  });
+
+  const [isMonthlyCloseModalOpen, setIsMonthlyCloseModalOpen] = useState(false);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
 
   // Auth & Cloud Sync States
@@ -392,11 +756,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   // Refs to keep latest local arrays available for initial cloud migration
-  const latestDataRef = useRef({ products, customers, orders, batches, expenses });
-  latestDataRef.current = { products, customers, orders, batches, expenses };
+  const latestDataRef = useRef({
+    products,
+    customers,
+    orders,
+    batches,
+    expenses,
+    supplies,
+    monthlyCloses,
+    activeMonth,
+  });
+  latestDataRef.current = {
+    products,
+    customers,
+    orders,
+    batches,
+    expenses,
+    supplies,
+    monthlyCloses,
+    activeMonth,
+  };
 
   // Modal states
   const [isNewOrderModalOpen, setIsNewOrderModalOpen] = useState(false);
+  const [preselectedCustomerId, setPreselectedCustomerId] = useState<string | null>(null);
+  const [preselectedProductId, setPreselectedProductId] = useState<string | null>(null);
+  const [scannedStockProductId, setScannedStockProductId] = useState<string | null>(null);
   const [isNewProductModalOpen, setIsNewProductModalOpen] = useState(false);
   const [isNewCustomerModalOpen, setIsNewCustomerModalOpen] = useState(false);
   const [logBatchModalState, setLogBatchModalState] = useState<{
@@ -407,6 +792,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [viewingInvoiceOrder, setViewingInvoiceOrder] = useState<Order | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+
+  const openNewOrderForCustomer = (customerId: string) => {
+    setEditingOrder(null);
+    setPreselectedProductId(null);
+    setPreselectedCustomerId(customerId);
+    setIsNewOrderModalOpen(true);
+  };
+
+  const openNewOrderForProduct = (productId: string) => {
+    setEditingOrder(null);
+    setPreselectedCustomerId(null);
+    setPreselectedProductId(productId);
+    setIsNewOrderModalOpen(true);
+  };
+
+  // Handle QR code deep-link actions (?action=stock&productId=... or ?action=order&productId=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    const productId = params.get('productId');
+    if (!action || !productId) return;
+
+    if (action === 'stock') {
+      setActiveTab('products');
+      setScannedStockProductId(productId);
+    } else if (action === 'order') {
+      setActiveTab('orders');
+      setEditingOrder(null);
+      setPreselectedCustomerId(null);
+      setPreselectedProductId(productId);
+      setIsNewOrderModalOpen(true);
+    }
+
+    // Clean query string after handling so refreshes stay clean
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }, []);
 
   const openLogBatchModal = (productId?: string, suggestedQty?: number) => {
     setLogBatchModalState({ isOpen: true, productId, suggestedQty });
@@ -457,6 +880,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [expenses]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SUPPLIES, JSON.stringify(supplies));
+    } catch (e) {
+      console.error('Error saving supplies', e);
+    }
+  }, [supplies]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.MONTHLY_CLOSES, JSON.stringify(monthlyCloses));
+    } catch (e) {
+      console.error('Error saving monthly closes', e);
+    }
+  }, [monthlyCloses]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_MONTH, activeMonth);
+    } catch (e) {
+      console.error('Error saving active month', e);
+    }
+  }, [activeMonth]);
+
   // Helper to upload local workspace to user's Firestore account
   const pushWorkspaceToFirestore = async (
     uid: string,
@@ -466,6 +913,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       orders: Order[];
       batches: ProductionBatch[];
       expenses: Expense[];
+      supplies: SupplyItem[];
+      monthlyCloses?: MonthlyClose[];
+      activeMonth?: string;
     }
   ) => {
     const batch = writeBatch(db);
@@ -510,6 +960,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
     });
 
+    data.supplies.forEach((s) => {
+      const id = safeId(s.id, 'sup');
+      batch.set(
+        doc(db, 'users', uid, 'supplies', id),
+        serializeSupplyForFirestore({ ...s, id }, uid, true)
+      );
+    });
+
+    (data.monthlyCloses || []).forEach((mc) => {
+      const id = safeId(mc.id, 'close');
+      batch.set(
+        doc(db, 'users', uid, 'monthly_closes', id),
+        serializeMonthlyCloseForFirestore({ ...mc, id }, uid, true)
+      );
+    });
+
+    if (data.activeMonth && isValidMonthKey(data.activeMonth)) {
+      batch.set(doc(db, 'users', uid, 'planning', 'monthly_ledger'), {
+        ownerId: uid,
+        id: 'monthly_ledger',
+        scenario: 'active',
+        payload: { activeMonth: data.activeMonth },
+        updatedAtIso: new Date().toISOString(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     try {
       await batch.commit();
     } catch (error) {
@@ -544,18 +1022,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const uid = firebaseUser.uid;
       setSyncStatus('syncing');
       setSyncError(null);
+      let needsBootstrapOnReconnect = false;
+      let isBootstrapping = false;
 
-      try {
+      const bootstrapWorkspaceIfOnline = async () => {
+        if (isBootstrapping) return;
+        isBootstrapping = true;
+        try {
         // Ensure owner user profile exists
         const userRef = doc(db, 'users', uid);
         let userSnap;
         try {
           userSnap = await getDoc(userRef);
         } catch (error) {
+          if (isOfflineOrUnavailableError(error)) {
+            needsBootstrapOnReconnect = true;
+            setSyncStatus('local');
+            setSyncError('Offline — using cached data. Will sync when reconnected.');
+            return;
+          }
           handleFirestoreError(error, OperationType.GET, `users/${uid}`);
         }
 
-        if (!userSnap.exists()) {
+        if (userSnap && !userSnap.exists()) {
           try {
             await setDoc(userRef, {
               uid,
@@ -566,6 +1055,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               updatedAt: serverTimestamp(),
             });
           } catch (error) {
+            if (isOfflineOrUnavailableError(error)) {
+              needsBootstrapOnReconnect = true;
+              return;
+            }
             handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
           }
         }
@@ -579,8 +1072,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         try {
           existingProdsSnap = await getDocs(prodQuery);
         } catch (error) {
+          if (isOfflineOrUnavailableError(error)) {
+            needsBootstrapOnReconnect = true;
+            setSyncStatus('local');
+            setSyncError('Offline — using cached data. Will sync when reconnected.');
+            return;
+          }
           handleFirestoreError(error, OperationType.LIST, `users/${uid}/products`);
         }
+
+        if (!existingProdsSnap) return;
 
         if (existingProdsSnap.empty) {
           await pushWorkspaceToFirestore(uid, latestDataRef.current);
@@ -605,12 +1106,226 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               await batch250.commit();
               localStorage.setItem(cloudFlagKey, '1');
             } catch (error) {
+              if (isOfflineOrUnavailableError(error)) {
+                needsBootstrapOnReconnect = true;
+                return;
+              }
               handleFirestoreError(error, OperationType.WRITE, `users/${uid}/products`);
             }
           }
-        }
 
-        // Attach live onSnapshot listeners for all 5 collections
+          // Seed initial supplies if user's cloud supplies collection is empty
+          const suppliesSeedKey = `reneas_artisanal_supplies_cloud_${uid}`;
+          let supSnap;
+          try {
+            supSnap = await getDocs(
+              query(collection(db, 'users', uid, 'supplies'), where('ownerId', '==', uid))
+            );
+          } catch (error) {
+            if (isOfflineOrUnavailableError(error)) {
+              needsBootstrapOnReconnect = true;
+              return;
+            }
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/supplies`);
+          }
+          if (supSnap && !localStorage.getItem(suppliesSeedKey)) {
+            if (supSnap.empty && latestDataRef.current.supplies.length > 0) {
+              const supBatch = writeBatch(db);
+              latestDataRef.current.supplies.forEach((s) => {
+                const id = safeId(s.id, 'sup');
+                supBatch.set(
+                  doc(db, 'users', uid, 'supplies', id),
+                  serializeSupplyForFirestore({ ...s, id }, uid, true)
+                );
+              });
+              try {
+                await supBatch.commit();
+              } catch (error) {
+                if (isOfflineOrUnavailableError(error)) {
+                  needsBootstrapOnReconnect = true;
+                  return;
+                }
+                handleFirestoreError(error, OperationType.WRITE, `users/${uid}/supplies`);
+              }
+            }
+            localStorage.setItem(suppliesSeedKey, '1');
+          }
+
+          // Upgrade legacy cloud label cost ($0.90/$1.10 -> $2.00) & attach real bottle label images
+          const cloudLabelFlag = `reneas_artisanal_label_2usd_cloud_${uid}`;
+          if (!localStorage.getItem(cloudLabelFlag)) {
+            const upgradeBatch = writeBatch(db);
+            let hasCloudUpgrades = false;
+
+            existingProdsSnap.docs.forEach((d) => {
+              const data = d.data() as Product;
+              const meta = getProductLabelMeta(data.name || '', data.image);
+              const oldLabel = Number(data.costBreakdown?.label ?? 0);
+              const isLegacyLabel =
+                Math.abs(oldLabel - 0.9) < 0.01 || Math.abs(oldLabel - 1.1) < 0.01;
+              const needsImage = meta.flavorKey !== 'custom' && data.image !== meta.labelImage;
+              if (isLegacyLabel || needsImage) {
+                const nextCb = isLegacyLabel
+                  ? { ...data.costBreakdown, label: LABEL_UNIT_COST }
+                  : data.costBreakdown;
+                const nextCost = Number(
+                  (
+                    nextCb.peppers +
+                    nextCb.bottleAndCap +
+                    nextCb.label +
+                    nextCb.vinegarAndSpices +
+                    nextCb.laborAndOverhead
+                  ).toFixed(2)
+                );
+                const merged: Product = {
+                  ...data,
+                  id: d.id,
+                  image: needsImage ? meta.labelImage : data.image,
+                  costBreakdown: nextCb,
+                  productionCost: isLegacyLabel ? nextCost : data.productionCost,
+                };
+                upgradeBatch.update(
+                  doc(db, 'users', uid, 'products', d.id),
+                  serializeProductForFirestore(merged, uid, false)
+                );
+                hasCloudUpgrades = true;
+              }
+            });
+
+            supSnap.docs.forEach((d) => {
+              const sData = d.data() as SupplyItem;
+              if (
+                sData.category === 'labels' &&
+                (Math.abs(Number(sData.unitCost) - 0.9) < 0.01 ||
+                  Math.abs(Number(sData.unitCost) - 1.1) < 0.01)
+              ) {
+                upgradeBatch.update(
+                  doc(db, 'users', uid, 'supplies', d.id),
+                  serializeSupplyForFirestore(
+                    { ...sData, id: d.id, unitCost: LABEL_UNIT_COST },
+                    uid,
+                    false
+                  )
+                );
+                hasCloudUpgrades = true;
+              }
+            });
+
+            if (hasCloudUpgrades) {
+              try {
+                await upgradeBatch.commit();
+              } catch (error) {
+                if (isOfflineOrUnavailableError(error)) {
+                  needsBootstrapOnReconnect = true;
+                  return;
+                }
+                handleFirestoreError(error, OperationType.WRITE, `users/${uid}/products`);
+              }
+            }
+            localStorage.setItem(cloudLabelFlag, '1');
+          }
+
+          // Upgrade cloud workspace to 3 bottle sizes (125 ml @ $15, 250 ml @ $25, 500 ml @ $45)
+          const cloud500AndPricingFlag = `reneas_artisanal_500ml_3size_cloud_${uid}`;
+          if (!localStorage.getItem(cloud500AndPricingFlag)) {
+            const sizeBatch = writeBatch(db);
+            let hasSizeUpdates = false;
+            const existingProdIds = new Set(existingProdsSnap.docs.map((d) => d.id));
+            const core125Ids = new Set(['prod-gf-125', 'prod-pb-125', 'prod-cb-125']);
+            const core250Ids = new Set(['prod-gf-250', 'prod-pb-250', 'prod-cb-250']);
+
+            OFFERING_500ML_PRODUCTS.forEach((p) => {
+              const id = safeId(p.id, 'prod');
+              if (!existingProdIds.has(id)) {
+                sizeBatch.set(
+                  doc(db, 'users', uid, 'products', id),
+                  serializeProductForFirestore({ ...p, id }, uid, true)
+                );
+                hasSizeUpdates = true;
+              }
+            });
+
+            existingProdsSnap.docs.forEach((d) => {
+              const data = d.data() as Product;
+              const isCore125 =
+                core125Ids.has(d.id) ||
+                (String(data.bottleSize || '').includes('125 ml') && Number(data.retailPrice) === 25);
+              const isCore250 =
+                core250Ids.has(d.id) ||
+                (String(data.bottleSize || '').includes('250 ml') && Number(data.retailPrice) === 42);
+
+              if (isCore125 && Number(data.retailPrice) !== 15) {
+                const merged: Product = {
+                  ...data,
+                  id: d.id,
+                  retailPrice: 15.0,
+                  wholesalePrice:
+                    Number(data.wholesalePrice) >= 15 || Number(data.wholesalePrice) === 16
+                      ? 11.5
+                      : data.wholesalePrice,
+                };
+                sizeBatch.update(
+                  doc(db, 'users', uid, 'products', d.id),
+                  serializeProductForFirestore(merged, uid, false)
+                );
+                hasSizeUpdates = true;
+              } else if (isCore250 && Number(data.retailPrice) !== 25) {
+                const merged: Product = {
+                  ...data,
+                  id: d.id,
+                  retailPrice: 25.0,
+                  wholesalePrice:
+                    Number(data.wholesalePrice) >= 25 || Number(data.wholesalePrice) === 28
+                      ? 18.0
+                      : data.wholesalePrice,
+                };
+                sizeBatch.update(
+                  doc(db, 'users', uid, 'products', d.id),
+                  serializeProductForFirestore(merged, uid, false)
+                );
+                hasSizeUpdates = true;
+              }
+            });
+
+            if (supSnap && !supSnap.empty) {
+              const existingSupIds = new Set(supSnap.docs.map((d) => d.id));
+              OFFERING_500ML_SUPPLIES.forEach((s) => {
+                const id = safeId(s.id, 'sup');
+                if (!existingSupIds.has(id)) {
+                  sizeBatch.set(
+                    doc(db, 'users', uid, 'supplies', id),
+                    serializeSupplyForFirestore({ ...s, id }, uid, true)
+                  );
+                  hasSizeUpdates = true;
+                }
+              });
+            }
+
+            if (hasSizeUpdates) {
+              try {
+                await sizeBatch.commit();
+              } catch (error) {
+                if (isOfflineOrUnavailableError(error)) {
+                  needsBootstrapOnReconnect = true;
+                  return;
+                }
+                handleFirestoreError(error, OperationType.WRITE, `users/${uid}/products`);
+              }
+            }
+            localStorage.setItem(cloud500AndPricingFlag, '1');
+          }
+        }
+        needsBootstrapOnReconnect = false;
+        } finally {
+          isBootstrapping = false;
+        }
+      };
+
+      try {
+        await bootstrapWorkspaceIfOnline();
+
+        // Attach live onSnapshot listeners for all workspace collections regardless of initial offline state;
+        // Firestore will serve cached snapshots offline and sync automatically when reconnected.
         const productsUnsub = onSnapshot(
           query(collection(db, 'users', uid, 'products'), where('ownerId', '==', uid)),
           (snap) => {
@@ -639,9 +1354,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             });
             setProducts(list);
             setSyncStatus('synced');
+            setSyncError(null);
             setLastSyncedAt(new Date().toISOString());
+            if (!snap.metadata.fromCache && needsBootstrapOnReconnect) {
+              bootstrapWorkspaceIfOnline().catch(() => {
+                // handled internally
+              });
+            }
           },
           (error) => {
+            if (isOfflineOrUnavailableError(error)) {
+              setSyncStatus('local');
+              setSyncError('Offline — using cached workspace.');
+              return;
+            }
             setSyncStatus('error');
             setSyncError('Permission or sync error on products.');
             handleFirestoreError(error, OperationType.LIST, `users/${uid}/products`);
@@ -669,6 +1395,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setCustomers(list);
           },
           (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
             handleFirestoreError(error, OperationType.LIST, `users/${uid}/customers`);
           }
         );
@@ -707,6 +1434,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   notes: data.notes || undefined,
                   dueDate: data.dueDate || undefined,
                   fulfilledAt: data.fulfilledAt || undefined,
+                  batchCode: data.batchCode || undefined,
+                  paidAt: data.paidAt || undefined,
+                  tags: Array.isArray(data.tags) ? data.tags : [],
+                  accountingMonth: data.accountingMonth || undefined,
+                  carriedOverFrom: data.carriedOverFrom || undefined,
+                  closedInMonthId: data.closedInMonthId || undefined,
                   createdAt: data.createdAtIso || tsIso,
                 };
               })
@@ -714,6 +1447,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setOrders(list);
           },
           (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
             handleFirestoreError(error, OperationType.LIST, `users/${uid}/orders`);
           }
         );
@@ -746,6 +1480,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setBatches(list);
           },
           (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
             handleFirestoreError(error, OperationType.LIST, `users/${uid}/batches`);
           }
         );
@@ -767,6 +1502,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   amount: data.amount,
                   date: data.date,
                   notes: data.notes || undefined,
+                  isRecurring: Boolean(data.isRecurring),
+                  recurrenceFrequency: data.recurrenceFrequency || undefined,
+                  nextDueDate: data.nextDueDate || undefined,
+                  autoPost: Boolean(data.autoPost),
+                  accountingMonth: data.accountingMonth || undefined,
+                  closedInMonthId: data.closedInMonthId || undefined,
                   createdAt: tsIso,
                 };
               })
@@ -774,15 +1515,146 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setExpenses(list);
           },
           (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
             handleFirestoreError(error, OperationType.LIST, `users/${uid}/expenses`);
           }
         );
 
-        unsubs = [productsUnsub, customersUnsub, ordersUnsub, batchesUnsub, expensesUnsub];
+        const suppliesUnsub = onSnapshot(
+          query(collection(db, 'users', uid, 'supplies'), where('ownerId', '==', uid)),
+          (snap) => {
+            const list: SupplyItem[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                name: data.name,
+                category: data.category,
+                bottleSizeTag: data.bottleSizeTag || undefined,
+                stockCount: data.stockCount,
+                minStockAlert: data.minStockAlert,
+                unit: data.unit,
+                unitCost: data.unitCost,
+                supplier: data.supplier || undefined,
+                notes: data.notes || undefined,
+              };
+            });
+            setSupplies(list);
+          },
+          (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/supplies`);
+          }
+        );
+
+        const planningUnsub = onSnapshot(
+          query(collection(db, 'users', uid, 'planning'), where('ownerId', '==', uid)),
+          (snap) => {
+            const map: Partial<Record<PlanningConfigId, Record<string, unknown>>> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data();
+              if (
+                (d.id === 'income_forecast' || d.id === 'cashflow_3yr' || d.id === 'monthly_ledger') &&
+                data.payload &&
+                typeof data.payload === 'object'
+              ) {
+                map[d.id] = data.payload as Record<string, unknown>;
+                if (d.id === 'monthly_ledger') {
+                  const cloudMonth = (data.payload as { activeMonth?: unknown }).activeMonth;
+                  if (isValidMonthKey(cloudMonth)) {
+                    setActiveMonthState((prevActive) => {
+                      if (prevActive !== cloudMonth) {
+                        setSelectedPeriod((prevPeriod) =>
+                          prevPeriod === prevActive ? cloudMonth : prevPeriod
+                        );
+                      }
+                      return cloudMonth;
+                    });
+                  }
+                }
+              }
+            });
+            setCloudPlanningConfigs(map);
+          },
+          (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/planning`);
+          }
+        );
+
+        const monthlyClosesUnsub = onSnapshot(
+          query(collection(db, 'users', uid, 'monthly_closes'), where('ownerId', '==', uid)),
+          (snap) => {
+            const list: MonthlyClose[] = snap.docs
+              .map((d) => {
+                const data = d.data();
+                return {
+                  id: d.id,
+                  month: data.month,
+                  label: data.label || formatMonthLabel(data.month),
+                  nextMonth: data.nextMonth,
+                  closedAt: data.closedAt,
+                  fulfilledOrdersCount: Number(data.fulfilledOrdersCount) || 0,
+                  cancelledOrdersCount: Number(data.cancelledOrdersCount) || 0,
+                  carriedOverOrdersCount: Number(data.carriedOverOrdersCount) || 0,
+                  carriedOverOrderIds: Array.isArray(data.carriedOverOrderIds)
+                    ? data.carriedOverOrderIds
+                    : [],
+                  carriedOverOrderNumbers: Array.isArray(data.carriedOverOrderNumbers)
+                    ? data.carriedOverOrderNumbers
+                    : [],
+                  carriedOverValue: Number(data.carriedOverValue) || 0,
+                  bottlesSold: Number(data.bottlesSold) || 0,
+                  grossRevenue: Number(data.grossRevenue) || 0,
+                  productionCost: Number(data.productionCost) || 0,
+                  grossProfit: Number(data.grossProfit) || 0,
+                  totalExpenses: Number(data.totalExpenses) || 0,
+                  netProfit: Number(data.netProfit) || 0,
+                  profitMarginPercent: Number(data.profitMarginPercent) || 0,
+                  netMarginPercent: Number(data.netMarginPercent) || 0,
+                  unpaidFulfilledValue: Number(data.unpaidFulfilledValue) || 0,
+                  expensesCount: Number(data.expensesCount) || 0,
+                  notes: data.notes || undefined,
+                };
+              })
+              .sort((a, b) => b.month.localeCompare(a.month));
+            setMonthlyCloses(list);
+          },
+          (error) => {
+            if (isOfflineOrUnavailableError(error)) return;
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/monthly_closes`);
+          }
+        );
+
+        const handleOnline = () => {
+          if (needsBootstrapOnReconnect) {
+            bootstrapWorkspaceIfOnline().catch(() => {
+              // handled internally
+            });
+          }
+        };
+        window.addEventListener('online', handleOnline);
+
+        unsubs = [
+          productsUnsub,
+          customersUnsub,
+          ordersUnsub,
+          batchesUnsub,
+          expensesUnsub,
+          suppliesUnsub,
+          planningUnsub,
+          monthlyClosesUnsub,
+          () => window.removeEventListener('online', handleOnline),
+        ];
       } catch (err) {
-        console.error('Firebase workspace sync error', err);
-        setSyncStatus('error');
-        setSyncError(err instanceof Error ? err.message : 'Failed to sync with Firebase');
+        if (isOfflineOrUnavailableError(err)) {
+          console.warn('Firestore temporarily offline — operating on local cache.', err);
+          setSyncStatus('local');
+          setSyncError('Offline — changes cached locally and will sync when online.');
+        } else {
+          console.error('Firebase workspace sync error', err);
+          setSyncStatus('error');
+          setSyncError(err instanceof Error ? err.message : 'Failed to sync with Firebase');
+        }
       }
     });
 
@@ -937,6 +1809,103 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  // Packaging & Raw Supply Actions
+  const addSupply = (supplyData: Omit<SupplyItem, 'id'>): SupplyItem => {
+    const newId = `sup-${Date.now()}`;
+    const newItem: SupplyItem = { ...supplyData, id: newId };
+    setSupplies((prev) => [newItem, ...prev]);
+    if (user) {
+      const path = `users/${user.uid}/supplies/${newId}`;
+      setDoc(
+        doc(db, 'users', user.uid, 'supplies', newId),
+        serializeSupplyForFirestore(newItem, user.uid, true)
+      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+    }
+    return newItem;
+  };
+
+  const updateSupply = (id: string, updates: Partial<SupplyItem>) => {
+    let merged: SupplyItem | null = null;
+    setSupplies((prev) =>
+      prev.map((s) => {
+        if (s.id === id) {
+          merged = { ...s, ...updates };
+          return merged;
+        }
+        return s;
+      })
+    );
+    if (user && merged) {
+      const path = `users/${user.uid}/supplies/${id}`;
+      updateDoc(
+        doc(db, 'users', user.uid, 'supplies', id),
+        serializeSupplyForFirestore(merged, user.uid, false)
+      ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+    }
+  };
+
+  const deleteSupply = (id: string) => {
+    setSupplies((prev) => prev.filter((s) => s.id !== id));
+    if (user) {
+      const path = `users/${user.uid}/supplies/${id}`;
+      deleteDoc(doc(db, 'users', user.uid, 'supplies', id)).catch((err) =>
+        handleFirestoreError(err, OperationType.DELETE, path)
+      );
+    }
+  };
+
+  const adjustSupplyStock = (id: string, delta: number) => {
+    const target = supplies.find((s) => s.id === id);
+    if (!target) return;
+    const nextCount = Math.max(0, Number((target.stockCount + delta).toFixed(2)));
+    setSupplies((prev) => prev.map((s) => (s.id === id ? { ...s, stockCount: nextCount } : s)));
+    if (user) {
+      const path = `users/${user.uid}/supplies/${id}`;
+      updateDoc(doc(db, 'users', user.uid, 'supplies', id), {
+        stockCount: nextCount,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+    }
+  };
+
+  const savePlanningConfig = (
+    planId: PlanningConfigId,
+    scenario: string,
+    payload: Record<string, unknown>
+  ) => {
+    const cleanPayload = sanitizeFirestoreValue(payload) as Record<string, unknown>;
+    setCloudPlanningConfigs((prev) => ({ ...prev, [planId]: cleanPayload }));
+    if (!user) return;
+    const path = `users/${user.uid}/planning/${planId}`;
+    const docRef = doc(db, 'users', user.uid, 'planning', planId);
+    const hasExisting = Boolean(cloudPlanningConfigs[planId]);
+    const data = {
+      ownerId: user.uid,
+      id: planId,
+      scenario: trunc(scenario, 40) || 'custom',
+      payload: cleanPayload,
+      updatedAtIso: new Date().toISOString(),
+      ...(hasExisting ? {} : { createdAt: serverTimestamp() }),
+      updatedAt: serverTimestamp(),
+    };
+    if (hasExisting) {
+      updateDoc(docRef, {
+        scenario: data.scenario,
+        payload: data.payload,
+        updatedAtIso: data.updatedAtIso,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        setDoc(docRef, { ...data, createdAt: serverTimestamp() }).catch((err) =>
+          handleFirestoreError(err, OperationType.WRITE, path)
+        );
+      });
+    } else {
+      setDoc(docRef, data, { merge: true }).catch((err) =>
+        handleFirestoreError(err, OperationType.WRITE, path)
+      );
+    }
+  };
+
   // Batch Production Actions
   const logBatch = (input: LogBatchInput): ProductionBatch | null => {
     const prod = products.find((p) => p.id === input.productId);
@@ -972,6 +1941,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setBatches((prev) => [newBatch, ...prev]);
     setProducts((prev) => prev.map((p) => (p.id === prod.id ? updatedProduct : p)));
 
+    // Optionally deduct matching empty bottles, caps, shrink bands, and labels
+    const supplyUpdates: { id: string; nextCount: number }[] = [];
+    if (input.deductPackaging !== false) {
+      const sizeIs500 = prod.bottleSize.includes('500');
+      const sizeIs250 = prod.bottleSize.includes('250');
+      const sizeIs125 = prod.bottleSize.includes('125');
+      setSupplies((prev) =>
+        prev.map((s) => {
+          const matchesSize =
+            s.bottleSizeTag === 'All' ||
+            (sizeIs500 && s.bottleSizeTag?.includes('500')) ||
+            (sizeIs250 && s.bottleSizeTag?.includes('250')) ||
+            (sizeIs125 && s.bottleSizeTag?.includes('125'));
+          if (
+            matchesSize &&
+            (s.category === 'bottles' || s.category === 'caps_seals' || s.category === 'labels')
+          ) {
+            const nextCount = Math.max(0, s.stockCount - input.quantityCooked);
+            supplyUpdates.push({ id: s.id, nextCount });
+            return { ...s, stockCount: nextCount };
+          }
+          return s;
+        })
+      );
+    }
+
     if (user) {
       const wb = writeBatch(db);
       wb.set(
@@ -989,6 +1984,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           updatedAt: serverTimestamp(),
         });
       }
+      supplyUpdates.forEach((su) => {
+        wb.update(doc(db, 'users', user.uid, 'supplies', su.id), {
+          stockCount: su.nextCount,
+          updatedAt: serverTimestamp(),
+        });
+      });
       wb.commit().catch((err) =>
         handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/batches/${batchId}`)
       );
@@ -1139,6 +2140,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: newId,
       orderNumber: orderNum,
       inventoryDeducted: shouldDeduct,
+      accountingMonth: orderData.accountingMonth || activeMonth,
       fulfilledAt:
         orderData.status === 'fulfilled'
           ? orderData.fulfilledAt || new Date().toISOString()
@@ -1218,10 +2220,140 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (user) {
       const path = `users/${user.uid}/orders/${id}`;
-      updateDoc(
-        doc(db, 'users', user.uid, 'orders', id),
-        serializeOrderForFirestore(mergedOrder, user.uid, false)
-      ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      const payload = serializeOrderForFirestore(mergedOrder, user.uid, false);
+      void persistOrderUpdateWithRecovery(user, mergedOrder, payload, path);
+    }
+  };
+
+  const ensuringUserProfileRef = useRef<Promise<void> | null>(null);
+
+  const ensureUserProfileExists = async (firebaseUser: User) => {
+    if (ensuringUserProfileRef.current) {
+      return ensuringUserProfileRef.current;
+    }
+    const uid = firebaseUser.uid;
+    const task = (async () => {
+      const userRef = doc(db, 'users', uid);
+      let userSnap;
+      try {
+        userSnap = await getDocFromServer(userRef);
+      } catch {
+        userSnap = await getDoc(userRef);
+      }
+      if (!userSnap.exists()) {
+        try {
+          await setDoc(userRef, {
+            uid,
+            email: trunc(firebaseUser.email || `${uid}@users.local`, 200),
+            displayName: trunc(firebaseUser.displayName || 'Renee', 120),
+            businessName: "Renee's Artisanal",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          // If a concurrent call already created the profile doc, verify before failing
+          const retrySnap = await getDocFromServer(userRef).catch(() => null);
+          if (!retrySnap?.exists()) {
+            throw err;
+          }
+        }
+      }
+    })();
+
+    ensuringUserProfileRef.current = task;
+    try {
+      await task;
+    } finally {
+      if (ensuringUserProfileRef.current === task) {
+        ensuringUserProfileRef.current = null;
+      }
+    }
+  };
+
+  const persistOrderUpdateWithRecovery = async (
+    firebaseUser: User,
+    mergedOrder: Order,
+    payload: Record<string, unknown>,
+    path: string
+  ) => {
+    const uid = firebaseUser.uid;
+    const docId = safeId(mergedOrder.id, 'ord');
+    const orderRef = doc(db, 'users', uid, 'orders', docId);
+    try {
+      await updateDoc(orderRef, payload);
+    } catch (err) {
+      if (isOfflineOrUnavailableError(err)) {
+        console.warn('Firestore offline during order update — cached locally.', path);
+        return;
+      }
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'not-found' && code !== 'permission-denied') {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+
+      try {
+        // 1. Guarantee parent owner profile exists (required by userExists(userId) rule)
+        await ensureUserProfileExists(firebaseUser);
+
+        // 2. Inspect server document state for missing doc or legacy non-Timestamp createdAt
+        let orderSnap;
+        try {
+          orderSnap = await getDocFromServer(orderRef);
+        } catch {
+          orderSnap = await getDoc(orderRef);
+        }
+
+        const alignedOrder: Order = { ...mergedOrder, id: docId };
+
+        if (!orderSnap.exists()) {
+          await setDoc(orderRef, serializeOrderForFirestore(alignedOrder, uid, true));
+          return;
+        }
+
+        const serverData = orderSnap.data();
+        if (serverData?.status === 'cancelled') {
+          return;
+        }
+
+        const hasValidCreatedAt = serverData?.createdAt instanceof Timestamp;
+        const normalizedOrder: Order = {
+          ...alignedOrder,
+          id: docId,
+          orderNumber:
+            typeof serverData?.orderNumber === 'string' && serverData.orderNumber
+              ? serverData.orderNumber
+              : alignedOrder.orderNumber,
+        };
+        const fullUpdatePayload = {
+          ...serializeOrderForFirestore(normalizedOrder, uid, false),
+          ...(!hasValidCreatedAt ? { createdAt: serverTimestamp() } : {}),
+        };
+
+        try {
+          await updateDoc(orderRef, fullUpdatePayload);
+          return;
+        } catch (fullUpdateErr) {
+          if (isOfflineOrUnavailableError(fullUpdateErr)) {
+            console.warn('Firestore offline during full order update recovery.', path);
+            return;
+          }
+          const fullCode = (fullUpdateErr as { code?: string })?.code || '';
+          if (fullCode !== 'permission-denied') {
+            throw fullUpdateErr;
+          }
+          // Legacy document has unallowed/corrupted keys on server; cleanly replace with valid schema
+          const freshCreatePayload = serializeOrderForFirestore(normalizedOrder, uid, true);
+          await deleteDoc(orderRef);
+          await setDoc(orderRef, freshCreatePayload);
+          return;
+        }
+      } catch (recoveryErr) {
+        if (isOfflineOrUnavailableError(recoveryErr)) {
+          console.warn('Firestore offline during order update recovery.', path);
+          return;
+        }
+        handleFirestoreError(recoveryErr, OperationType.UPDATE, path);
+      }
     }
   };
 
@@ -1262,28 +2394,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ? existing.fulfilledAt || new Date().toISOString()
         : '';
 
-    setOrders((prev) =>
-      prev.map((ord) =>
-        ord.id === id
-          ? {
-              ...ord,
-              status,
-              inventoryDeducted: nextInventoryDeducted,
-              fulfilledAt: nextFulfilledAt || undefined,
-            }
-          : ord
-      )
-    );
+    const mergedOrder: Order = {
+      ...existing,
+      status,
+      inventoryDeducted: nextInventoryDeducted,
+      fulfilledAt: nextFulfilledAt || undefined,
+    };
+
+    setOrders((prev) => prev.map((ord) => (ord.id === id ? mergedOrder : ord)));
 
     if (user) {
       const path = `users/${user.uid}/orders/${id}`;
-      updateDoc(doc(db, 'users', user.uid, 'orders', id), {
-        status,
-        inventoryDeducted: nextInventoryDeducted,
-        fulfilledAt: nextFulfilledAt,
-        paymentStatus: existing.paymentStatus,
-        updatedAt: serverTimestamp(),
-      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      void persistOrderUpdateWithRecovery(
+        user,
+        mergedOrder,
+        {
+          status,
+          inventoryDeducted: nextInventoryDeducted,
+          fulfilledAt: nextFulfilledAt,
+          paymentStatus: existing.paymentStatus,
+          updatedAt: serverTimestamp(),
+        },
+        path
+      );
     }
   };
 
@@ -1305,12 +2438,66 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const markOrderPaid = (id: string) => {
+    const existing = orders.find((o) => o.id === id);
+    if (!existing || existing.status === 'cancelled') return;
+    const paidAt = new Date().toISOString();
+    const mergedOrder: Order = { ...existing, paymentStatus: 'paid', paidAt };
+    setOrders((prev) => prev.map((ord) => (ord.id === id ? mergedOrder : ord)));
+    if (user) {
+      const path = `users/${user.uid}/orders/${id}`;
+      void persistOrderUpdateWithRecovery(
+        user,
+        mergedOrder,
+        {
+          status: existing.status,
+          inventoryDeducted: Boolean(existing.inventoryDeducted),
+          fulfilledAt: existing.fulfilledAt || '',
+          paymentStatus: 'paid',
+          paidAt,
+          updatedAt: serverTimestamp(),
+        },
+        path
+      );
+    }
+  };
+
+  const attachOrderBatchCode = (id: string, batchCode: string) => {
+    const existing = orders.find((o) => o.id === id);
+    if (!existing || existing.status === 'cancelled') return;
+    const cleanCode = trunc(batchCode.trim(), 60);
+    const mergedOrder: Order = { ...existing, batchCode: cleanCode || undefined };
+    setOrders((prev) => prev.map((ord) => (ord.id === id ? mergedOrder : ord)));
+    if (user) {
+      const path = `users/${user.uid}/orders/${id}`;
+      void persistOrderUpdateWithRecovery(
+        user,
+        mergedOrder,
+        {
+          status: existing.status,
+          inventoryDeducted: Boolean(existing.inventoryDeducted),
+          fulfilledAt: existing.fulfilledAt || '',
+          paymentStatus: existing.paymentStatus,
+          batchCode: cleanCode,
+          updatedAt: serverTimestamp(),
+        },
+        path
+      );
+    }
+  };
+
   // Expense Actions
   const addExpense = (expenseData: Omit<Expense, 'id' | 'createdAt'>): Expense => {
-    const newId = `exp-${Date.now()}`;
+    const newId = `exp-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const closedMonthsSet = new Set(monthlyCloses.map((mc) => mc.month));
+    const dateMonth = expenseData.date?.slice(0, 7);
+    const resolvedMonth =
+      expenseData.accountingMonth ||
+      (isValidMonthKey(dateMonth) && !closedMonthsSet.has(dateMonth) ? dateMonth : activeMonth);
     const newExpense: Expense = {
       ...expenseData,
       id: newId,
+      accountingMonth: resolvedMonth,
       createdAt: new Date().toISOString(),
     };
     setExpenses((prev) => [newExpense, ...prev]);
@@ -1350,6 +2537,88 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
     }
   };
+
+  const postDueRecurringExpenses = (forceIds?: string[]): number => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const candidates = expenses.filter((e) => {
+      if (!e.isRecurring || !e.recurrenceFrequency) return false;
+      if (forceIds && forceIds.length > 0) return forceIds.includes(e.id);
+      const due = e.nextDueDate || e.date;
+      return due <= todayIso;
+    });
+
+    if (candidates.length === 0) return 0;
+
+    const newEntries: Expense[] = [];
+    const updatedTemplates = new Map<string, Expense>();
+
+    const closedMonthsSet = new Set(monthlyCloses.map((mc) => mc.month));
+    candidates.forEach((tpl, idx) => {
+      const postDate = forceIds ? todayIso : tpl.nextDueDate || todayIso;
+      const freq = tpl.recurrenceFrequency || 'monthly';
+      const nextDue = advanceDateIso(postDate, freq);
+      const postedId = `exp-${Date.now()}-${idx}`;
+      const dateMonth = postDate.slice(0, 7);
+      const resolvedMonth =
+        isValidMonthKey(dateMonth) && !closedMonthsSet.has(dateMonth) ? dateMonth : activeMonth;
+      newEntries.push({
+        id: postedId,
+        title: tpl.title,
+        category: tpl.category,
+        amount: tpl.amount,
+        date: postDate,
+        notes: tpl.notes ? `${tpl.notes} (Recurring ${freq})` : `Recurring ${freq} overhead`,
+        isRecurring: false,
+        accountingMonth: resolvedMonth,
+        createdAt: new Date().toISOString(),
+      });
+      updatedTemplates.set(tpl.id, { ...tpl, nextDueDate: nextDue });
+    });
+
+    setExpenses((prev) => [
+      ...newEntries,
+      ...prev.map((e) => updatedTemplates.get(e.id) || e),
+    ]);
+
+    if (user) {
+      const wb = writeBatch(db);
+      newEntries.forEach((ne) => {
+        wb.set(
+          doc(db, 'users', user.uid, 'expenses', ne.id),
+          serializeExpenseForFirestore(ne, user.uid, true)
+        );
+      });
+      updatedTemplates.forEach((ut) => {
+        wb.update(
+          doc(db, 'users', user.uid, 'expenses', ut.id),
+          serializeExpenseForFirestore(ut, user.uid, false)
+        );
+      });
+      wb.commit().catch((err) =>
+        handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/expenses`)
+      );
+    }
+
+    return newEntries.length;
+  };
+
+  // Auto-post any recurring expense templates flagged autoPost when due
+  const autoPostCheckedRef = useRef<string>('');
+  useEffect(() => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const autoDue = expenses.filter(
+      (e) =>
+        e.isRecurring &&
+        e.autoPost &&
+        e.recurrenceFrequency &&
+        (e.nextDueDate || e.date) <= todayIso
+    );
+    if (autoDue.length === 0) return;
+    const key = autoDue.map((e) => `${e.id}:${e.nextDueDate || e.date}`).join('|');
+    if (autoPostCheckedRef.current === key) return;
+    autoPostCheckedRef.current = key;
+    postDueRecurringExpenses(autoDue.map((e) => e.id));
+  }, [expenses]);
 
   // Collation Summary of all active orders — expands Tropical Trio Bundles into individual bottles
   const pendingCollation = useMemo(() => {
@@ -1423,20 +2692,415 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   }, [orders, products]);
 
-  // Overall Financial & Analytics calculation
+  // Monthly Close-Off Preview, Close Action & Period Scoping
+  const getMonthClosePreview = (
+    closingMonthInput?: string,
+    nextMonthInput?: string
+  ): MonthlyClosePreview => {
+    const closingMonth = isValidMonthKey(closingMonthInput) ? closingMonthInput : activeMonth;
+    const nextMonth =
+      isValidMonthKey(nextMonthInput) && nextMonthInput > closingMonth
+        ? nextMonthInput
+        : getNextMonthKey(closingMonth);
+    const alreadyClosed = monthlyCloses.some((mc) => mc.month === closingMonth);
+    const isFirstClose = monthlyCloses.length === 0;
+
+    const carryOverOrders = orders.filter(
+      (o) =>
+        (o.status === 'pending' || o.status === 'in_production' || o.status === 'ready') &&
+        !o.closedInMonthId &&
+        getOrderAccountingMonth(o) <= closingMonth
+    );
+
+    const closingOrders = orders.filter((o) => {
+      if (o.closedInMonthId) return false;
+      if (o.status !== 'fulfilled' && o.status !== 'cancelled') return false;
+      const m = getOrderAccountingMonth(o);
+      return isFirstClose ? m <= closingMonth : m === closingMonth;
+    });
+
+    const fulfilledOrders = closingOrders.filter((o) => o.status === 'fulfilled');
+    const cancelledOrders = closingOrders.filter((o) => o.status === 'cancelled');
+
+    const closingExpenses = expenses.filter((e) => {
+      if (e.closedInMonthId) return false;
+      const m = getExpenseAccountingMonth(e);
+      return isFirstClose ? m <= closingMonth : m === closingMonth;
+    });
+
+    const grossRevenue = Number(
+      fulfilledOrders.reduce((sum, o) => sum + o.total, 0).toFixed(2)
+    );
+    const productionCost = Number(
+      fulfilledOrders.reduce((sum, o) => sum + o.totalProductionCost, 0).toFixed(2)
+    );
+    const grossProfit = Number(
+      fulfilledOrders.reduce((sum, o) => sum + o.totalGrossProfit, 0).toFixed(2)
+    );
+    const totalExpenses = Number(
+      closingExpenses.reduce((sum, e) => sum + e.amount, 0).toFixed(2)
+    );
+    const netProfit = Number((grossProfit - totalExpenses).toFixed(2));
+    const profitMarginPercent = grossRevenue > 0 ? (grossProfit / grossRevenue) * 100 : 0;
+    const netMarginPercent = grossRevenue > 0 ? (netProfit / grossRevenue) * 100 : 0;
+    const bottlesSold = fulfilledOrders.reduce((sum, o) => sum + getOrderBottleCount(o), 0);
+    const unpaidFulfilledValue = Number(
+      fulfilledOrders
+        .filter((o) => o.paymentStatus !== 'paid')
+        .reduce((sum, o) => sum + o.total, 0)
+        .toFixed(2)
+    );
+    const carriedOverValue = Number(
+      carryOverOrders.reduce((sum, o) => sum + o.total, 0).toFixed(2)
+    );
+
+    return {
+      closingMonth,
+      closingLabel: formatMonthLabel(closingMonth),
+      nextMonth,
+      nextLabel: formatMonthLabel(nextMonth),
+      alreadyClosed,
+      fulfilledOrders,
+      cancelledOrders,
+      carryOverOrders,
+      closingExpenses,
+      bottlesSold,
+      grossRevenue,
+      productionCost,
+      grossProfit,
+      totalExpenses,
+      netProfit,
+      profitMarginPercent,
+      netMarginPercent,
+      unpaidFulfilledValue,
+      carriedOverValue,
+    };
+  };
+
+  const persistMonthlyLedgerActiveMonth = (nextActiveMonth: string) => {
+    if (!user) return;
+    const path = `users/${user.uid}/planning/monthly_ledger`;
+    const docRef = doc(db, 'users', user.uid, 'planning', 'monthly_ledger');
+    setDoc(
+      docRef,
+      {
+        ownerId: user.uid,
+        id: 'monthly_ledger',
+        scenario: 'active',
+        payload: { activeMonth: nextActiveMonth },
+        updatedAtIso: new Date().toISOString(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch((err) => {
+      if (!isOfflineOrUnavailableError(err)) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    });
+  };
+
+  const closeMonth = (options?: {
+    targetMonth?: string;
+    nextMonth?: string;
+    notes?: string;
+  }): MonthlyClose | null => {
+    const preview = getMonthClosePreview(options?.targetMonth, options?.nextMonth);
+    if (preview.alreadyClosed) return null;
+
+    const closeId = safeId(`close-${preview.closingMonth}`, 'close');
+    const nowIso = new Date().toISOString();
+
+    const record: MonthlyClose = {
+      id: closeId,
+      month: preview.closingMonth,
+      label: preview.closingLabel,
+      nextMonth: preview.nextMonth,
+      closedAt: nowIso,
+      fulfilledOrdersCount: preview.fulfilledOrders.length,
+      cancelledOrdersCount: preview.cancelledOrders.length,
+      carriedOverOrdersCount: preview.carryOverOrders.length,
+      carriedOverOrderIds: preview.carryOverOrders.map((o) => o.id),
+      carriedOverOrderNumbers: preview.carryOverOrders.map((o) => o.orderNumber),
+      carriedOverValue: preview.carriedOverValue,
+      bottlesSold: preview.bottlesSold,
+      grossRevenue: preview.grossRevenue,
+      productionCost: preview.productionCost,
+      grossProfit: preview.grossProfit,
+      totalExpenses: preview.totalExpenses,
+      netProfit: preview.netProfit,
+      profitMarginPercent: Number(preview.profitMarginPercent.toFixed(2)),
+      netMarginPercent: Number(preview.netMarginPercent.toFixed(2)),
+      unpaidFulfilledValue: preview.unpaidFulfilledValue,
+      expensesCount: preview.closingExpenses.length,
+      notes: options?.notes?.trim() || undefined,
+    };
+
+    const closingOrderIds = new Set([
+      ...preview.fulfilledOrders.map((o) => o.id),
+      ...preview.cancelledOrders.map((o) => o.id),
+    ]);
+    const carryOverIds = new Set(preview.carryOverOrders.map((o) => o.id));
+    const closingExpenseIds = new Set(preview.closingExpenses.map((e) => e.id));
+
+    const updatedOrders = orders.map((o) => {
+      if (closingOrderIds.has(o.id)) {
+        return {
+          ...o,
+          accountingMonth: preview.closingMonth,
+          closedInMonthId: closeId,
+        };
+      }
+      if (carryOverIds.has(o.id)) {
+        return {
+          ...o,
+          accountingMonth: preview.nextMonth,
+          carriedOverFrom: preview.closingMonth,
+        };
+      }
+      return o;
+    });
+
+    const updatedExpenses = expenses.map((e) => {
+      if (closingExpenseIds.has(e.id)) {
+        return {
+          ...e,
+          accountingMonth: preview.closingMonth,
+          closedInMonthId: closeId,
+        };
+      }
+      return e;
+    });
+
+    setMonthlyCloses((prev) =>
+      [record, ...prev.filter((m) => m.id !== closeId)].sort((a, b) =>
+        b.month.localeCompare(a.month)
+      )
+    );
+    setOrders(updatedOrders);
+    setExpenses(updatedExpenses);
+    setActiveMonthState(preview.nextMonth);
+    setSelectedPeriod(preview.nextMonth);
+
+    if (user) {
+      const uid = user.uid;
+      setDoc(
+        doc(db, 'users', uid, 'monthly_closes', closeId),
+        serializeMonthlyCloseForFirestore(record, uid, true)
+      ).catch((err) => {
+        if (!isOfflineOrUnavailableError(err)) {
+          handleFirestoreError(err, OperationType.CREATE, `users/${uid}/monthly_closes/${closeId}`);
+        }
+      });
+
+      updatedOrders.forEach((ord) => {
+        // Cancelled orders are locked by terminal security rules; skip Firestore mutation
+        if (ord.status === 'cancelled') return;
+        if (closingOrderIds.has(ord.id)) {
+          const path = `users/${uid}/orders/${ord.id}`;
+          void persistOrderUpdateWithRecovery(
+            user,
+            ord,
+            {
+              accountingMonth: preview.closingMonth,
+              closedInMonthId: closeId,
+              updatedAt: serverTimestamp(),
+            },
+            path
+          );
+        } else if (carryOverIds.has(ord.id)) {
+          const path = `users/${uid}/orders/${ord.id}`;
+          void persistOrderUpdateWithRecovery(
+            user,
+            ord,
+            {
+              accountingMonth: preview.nextMonth,
+              carriedOverFrom: preview.closingMonth,
+              updatedAt: serverTimestamp(),
+            },
+            path
+          );
+        }
+      });
+
+      const expBatch = writeBatch(db);
+      let expBatchCount = 0;
+      updatedExpenses.forEach((exp) => {
+        if (closingExpenseIds.has(exp.id)) {
+          expBatch.update(doc(db, 'users', uid, 'expenses', exp.id), {
+            accountingMonth: preview.closingMonth,
+            closedInMonthId: closeId,
+            updatedAt: serverTimestamp(),
+          });
+          expBatchCount += 1;
+        }
+      });
+      if (expBatchCount > 0) {
+        expBatch.commit().catch((err) => {
+          if (!isOfflineOrUnavailableError(err)) {
+            handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/expenses`);
+          }
+        });
+      }
+
+      persistMonthlyLedgerActiveMonth(preview.nextMonth);
+    }
+
+    return record;
+  };
+
+  const reopenLastClosedMonth = (): MonthlyClose | null => {
+    if (monthlyCloses.length === 0) return null;
+    const sorted = [...monthlyCloses].sort((a, b) => b.month.localeCompare(a.month));
+    const latest = sorted[0];
+
+    const carriedSet = new Set(latest.carriedOverOrderIds || []);
+    const unlockedOrders = orders.map((o) => {
+      if (o.closedInMonthId === latest.id) {
+        const next = { ...o };
+        delete next.closedInMonthId;
+        return next;
+      }
+      if (
+        (carriedSet.has(o.id) || o.carriedOverFrom === latest.month) &&
+        o.status !== 'fulfilled' &&
+        o.status !== 'cancelled'
+      ) {
+        const next = { ...o, accountingMonth: latest.month };
+        delete next.carriedOverFrom;
+        return next;
+      }
+      return o;
+    });
+
+    const unlockedExpenses = expenses.map((e) => {
+      if (e.closedInMonthId === latest.id) {
+        const next = { ...e };
+        delete next.closedInMonthId;
+        return next;
+      }
+      return e;
+    });
+
+    setMonthlyCloses((prev) => prev.filter((mc) => mc.id !== latest.id));
+    setOrders(unlockedOrders);
+    setExpenses(unlockedExpenses);
+    setActiveMonthState(latest.month);
+    setSelectedPeriod(latest.month);
+
+    if (user) {
+      const uid = user.uid;
+      deleteDoc(doc(db, 'users', uid, 'monthly_closes', latest.id)).catch((err) => {
+        if (!isOfflineOrUnavailableError(err)) {
+          handleFirestoreError(
+            err,
+            OperationType.DELETE,
+            `users/${uid}/monthly_closes/${latest.id}`
+          );
+        }
+      });
+
+      orders.forEach((orig) => {
+        if (orig.status === 'cancelled') return;
+        const updated = unlockedOrders.find((u) => u.id === orig.id);
+        if (!updated) return;
+        if (orig.closedInMonthId === latest.id) {
+          void persistOrderUpdateWithRecovery(
+            user,
+            updated,
+            {
+              closedInMonthId: '',
+              updatedAt: serverTimestamp(),
+            },
+            `users/${uid}/orders/${orig.id}`
+          );
+        } else if (
+          (carriedSet.has(orig.id) || orig.carriedOverFrom === latest.month) &&
+          orig.status !== 'fulfilled'
+        ) {
+          void persistOrderUpdateWithRecovery(
+            user,
+            updated,
+            {
+              accountingMonth: latest.month,
+              carriedOverFrom: '',
+              updatedAt: serverTimestamp(),
+            },
+            `users/${uid}/orders/${orig.id}`
+          );
+        }
+      });
+
+      const expBatch = writeBatch(db);
+      let expCount = 0;
+      expenses.forEach((e) => {
+        if (e.closedInMonthId === latest.id) {
+          expBatch.update(doc(db, 'users', uid, 'expenses', e.id), {
+            closedInMonthId: '',
+            updatedAt: serverTimestamp(),
+          });
+          expCount += 1;
+        }
+      });
+      if (expCount > 0) {
+        expBatch.commit().catch((err) => {
+          if (!isOfflineOrUnavailableError(err)) {
+            handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/expenses`);
+          }
+        });
+      }
+
+      persistMonthlyLedgerActiveMonth(latest.month);
+    }
+
+    return latest;
+  };
+
+  const periodOrders = useMemo(
+    () =>
+      orders.filter((o) =>
+        doesOrderBelongToPeriod(o, selectedPeriod, activeMonth, monthlyCloses)
+      ),
+    [orders, selectedPeriod, activeMonth, monthlyCloses]
+  );
+
+  const periodExpenses = useMemo(
+    () =>
+      expenses.filter((e) =>
+        doesExpenseBelongToPeriod(e, selectedPeriod, activeMonth, monthlyCloses)
+      ),
+    [expenses, selectedPeriod, activeMonth, monthlyCloses]
+  );
+
+  // Period-Scoped Financial & Analytics calculation (resets to $0 when entering a newly opened month!)
   const totalStats = useMemo(() => {
-    const fulfilledOrders = orders.filter((o) => o.status === 'fulfilled');
-    const pendingOrders = orders.filter(
+    const matchedClose = monthlyCloses.find((mc) => mc.month === selectedPeriod);
+    const fulfilledOrders = periodOrders.filter((o) => o.status === 'fulfilled');
+    const pendingOrders = periodOrders.filter(
       (o) => o.status === 'pending' || o.status === 'in_production' || o.status === 'ready'
     );
 
-    const totalRevenueFulfilled = fulfilledOrders.reduce((sum, o) => sum + o.total, 0);
-    const totalCostFulfilled = fulfilledOrders.reduce((sum, o) => sum + o.totalProductionCost, 0);
-    const totalProfitFulfilled = fulfilledOrders.reduce((sum, o) => sum + o.totalGrossProfit, 0);
+    const useSnapshotFallback =
+      Boolean(matchedClose) &&
+      fulfilledOrders.length === 0 &&
+      (matchedClose?.fulfilledOrdersCount || 0) > 0;
+
+    const totalRevenueFulfilled = useSnapshotFallback
+      ? matchedClose!.grossRevenue
+      : fulfilledOrders.reduce((sum, o) => sum + o.total, 0);
+    const totalCostFulfilled = useSnapshotFallback
+      ? matchedClose!.productionCost
+      : fulfilledOrders.reduce((sum, o) => sum + o.totalProductionCost, 0);
+    const totalProfitFulfilled = useSnapshotFallback
+      ? matchedClose!.grossProfit
+      : fulfilledOrders.reduce((sum, o) => sum + o.totalGrossProfit, 0);
     const profitMarginFulfilled =
       totalRevenueFulfilled > 0 ? (totalProfitFulfilled / totalRevenueFulfilled) * 100 : 0;
 
-    const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
+    const totalExpenses =
+      matchedClose && periodExpenses.length === 0 && matchedClose.expensesCount > 0
+        ? matchedClose.totalExpenses
+        : periodExpenses.reduce((sum, e) => sum + e.amount, 0);
     const netProfit = totalProfitFulfilled - totalExpenses;
     const netMarginPercent =
       totalRevenueFulfilled > 0 ? (netProfit / totalRevenueFulfilled) * 100 : 0;
@@ -1468,23 +3132,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       pendingCost,
       pendingExpectedProfit,
       pendingBottlesCount,
-      totalOrdersCount: orders.length,
+      totalOrdersCount: periodOrders.length,
+      fulfilledOrdersCount: useSnapshotFallback
+        ? matchedClose!.fulfilledOrdersCount
+        : fulfilledOrders.length,
       inventoryTotalValue,
       inventoryTotalBottles,
     };
-  }, [orders, products, expenses]);
+  }, [periodOrders, periodExpenses, products, monthlyCloses, selectedPeriod]);
 
   const resetToDefaultData = () => {
+    const currMonth = getCurrentMonthKey();
     setProducts(INITIAL_PRODUCTS);
     setCustomers(INITIAL_CUSTOMERS);
     setOrders(INITIAL_ORDERS);
     setBatches([]);
     setExpenses([]);
+    setSupplies(INITIAL_SUPPLIES);
+    setMonthlyCloses([]);
+    setActiveMonthState(currMonth);
+    setSelectedPeriod(currMonth);
     localStorage.removeItem(STORAGE_KEYS.PRODUCTS);
     localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
     localStorage.removeItem(STORAGE_KEYS.ORDERS);
     localStorage.removeItem(STORAGE_KEYS.BATCHES);
     localStorage.removeItem(STORAGE_KEYS.EXPENSES);
+    localStorage.removeItem(STORAGE_KEYS.SUPPLIES);
+    localStorage.removeItem(STORAGE_KEYS.MONTHLY_CLOSES);
+    localStorage.removeItem(STORAGE_KEYS.ACTIVE_MONTH);
     localStorage.removeItem('reneas_artisanal_products_v1');
     localStorage.removeItem('reneas_artisanal_customers_v1');
     localStorage.removeItem('reneas_artisanal_orders_v1');
@@ -1496,6 +3171,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         orders: INITIAL_ORDERS,
         batches: [],
         expenses: [],
+        supplies: INITIAL_SUPPLIES,
+        monthlyCloses: [],
+        activeMonth: currMonth,
       });
     }
   };
@@ -1504,11 +3182,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const data = {
       brand: "Renee's Artisanal",
       exportDate: new Date().toISOString(),
+      activeMonth,
+      monthlyCloses,
       products,
       customers,
       orders,
       batches,
       expenses,
+      supplies,
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1527,12 +3208,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const nextOrders = Array.isArray(parsed.orders) ? parsed.orders : orders;
       const nextBatches = Array.isArray(parsed.batches) ? parsed.batches : batches;
       const nextExpenses = Array.isArray(parsed.expenses) ? parsed.expenses : expenses;
+      const nextSupplies = Array.isArray(parsed.supplies) ? parsed.supplies : supplies;
+      const nextCloses = Array.isArray(parsed.monthlyCloses)
+        ? parsed.monthlyCloses
+        : monthlyCloses;
+      const nextActiveMonth = isValidMonthKey(parsed.activeMonth)
+        ? parsed.activeMonth
+        : activeMonth;
 
       setProducts(nextProducts);
       setCustomers(nextCustomers);
       setOrders(nextOrders);
       setBatches(nextBatches);
       setExpenses(nextExpenses);
+      setSupplies(nextSupplies);
+      setMonthlyCloses(nextCloses);
+      setActiveMonthState(nextActiveMonth);
+      setSelectedPeriod(nextActiveMonth);
 
       if (user) {
         pushWorkspaceToFirestore(user.uid, {
@@ -1541,6 +3233,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           orders: nextOrders,
           batches: nextBatches,
           expenses: nextExpenses,
+          supplies: nextSupplies,
+          monthlyCloses: nextCloses,
+          activeMonth: nextActiveMonth,
         });
       }
       return true;
@@ -1558,6 +3253,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         orders,
         batches,
         expenses,
+        supplies,
         activeTab,
         setActiveTab,
         user,
@@ -1568,10 +3264,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         signInWithGoogle,
         signOutUser,
         uploadLocalToCloud,
+        cloudPlanningConfigs,
+        savePlanningConfig,
         addProduct,
         updateProduct,
         deleteProduct,
         adjustStock,
+        addSupply,
+        updateSupply,
+        deleteSupply,
+        adjustSupplyStock,
         logBatch,
         deleteBatch,
         addCustomer,
@@ -1583,13 +3285,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         updateOrderStatus,
         batchUpdateOrderStatus,
         fulfillOrder,
+        markOrderPaid,
+        attachOrderBatchCode,
         addExpense,
         updateExpense,
         deleteExpense,
+        postDueRecurringExpenses,
         pendingCollation,
+        monthlyCloses,
+        activeMonth,
+        selectedPeriod,
+        setSelectedPeriod,
+        periodOrders,
+        periodExpenses,
+        isMonthlyCloseModalOpen,
+        setIsMonthlyCloseModalOpen,
+        getMonthClosePreview,
+        closeMonth,
+        reopenLastClosedMonth,
         totalStats,
         isNewOrderModalOpen,
         setIsNewOrderModalOpen,
+        preselectedCustomerId,
+        setPreselectedCustomerId,
+        preselectedProductId,
+        setPreselectedProductId,
+        openNewOrderForCustomer,
+        openNewOrderForProduct,
+        scannedStockProductId,
+        setScannedStockProductId,
         isNewProductModalOpen,
         setIsNewProductModalOpen,
         isNewCustomerModalOpen,

@@ -12,12 +12,12 @@
    - No user may read, list, create, update, or delete any document outside their own `/users/{userId}` hierarchy (`request.auth.uid == userId && request.auth.token.email_verified == true`).
    - Customer PII (`email`, `phone`, `address`) and business financials (`orders`, `expenses`, `batches`) are strictly isolated per owner (`isOwner(userId)`).
 2. **Master Gate & Relational Integrity**:
-   - Every subcollection document (`products`, `customers`, `orders`, `batches`, `expenses`) requires `ownerId == request.auth.uid == userId`, `id == <docId>`, and the parent `/users/{userId}` document must exist on `create` and `update`.
+   - Every subcollection document (`products`, `customers`, `orders`, `batches`, `expenses`, `supplies`, `planning`) requires `ownerId == request.auth.uid == userId`, `id == <docId>`, and the parent `/users/{userId}` document must exist on `create` and `update`.
    - Every `ProductionBatch` must reference an existing `Product` document under `/users/{userId}/products/{productId}`.
    - Immutable fields (`ownerId`, `id`, `createdAt`, `orderNumber`, `uid`) cannot change after creation.
 3. **Path Variable Hardening & Resource Bounds**:
-   - Every path ID (`userId`, `productId`, `customerId`, `orderId`, `batchId`, `expenseId`) must match `^[a-zA-Z0-9_\\-]+$` and have length `<= 128` on single-document operations (`get`, `create`, `update`, `delete`).
-   - Every string field has an explicit `.size()` bound matching `firebase-blueprint.json`; `Order.items` is bounded to `1..50` entries.
+   - Every path ID (`userId`, `productId`, `customerId`, `orderId`, `batchId`, `expenseId`, `supplyId`, `planId`) must match `^[a-zA-Z0-9_\\-]+$` and have length `<= 128` on single-document operations (`get`, `create`, `update`, `delete`).
+   - Every string field has an explicit `.size()` bound matching `firebase-blueprint.json`; `Order.items` is bounded to `1..50` entries, and `PlanningConfig.payload` is bounded to `<= 40` keys.
 4. **Temporal Integrity**:
    - On `create`: `createdAt == request.time && updatedAt == request.time`.
    - On `update`: `createdAt == existing().createdAt && updatedAt == request.time`.

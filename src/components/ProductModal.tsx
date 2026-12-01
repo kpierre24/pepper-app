@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Product, BottleSize, HeatLevel, CostBreakdown } from '../types';
-import { X, Package, DollarSign, Flame, TrendingUp, AlertCircle } from 'lucide-react';
+import { X, Package, AlertCircle } from 'lucide-react';
+import { LABEL_UNIT_COST } from '../data/labelAssets';
+import { ProductLabelThumb } from './ProductLabelThumb';
 
 export const ProductModal: React.FC = () => {
   const {
@@ -24,12 +26,12 @@ export const ProductModal: React.FC = () => {
 
   const [peppersCost, setPeppersCost] = useState<number>(2.50);
   const [bottleCapCost, setBottleCapCost] = useState<number>(1.80);
-  const [labelCost, setLabelCost] = useState<number>(0.90);
+  const [labelCost, setLabelCost] = useState<number>(LABEL_UNIT_COST);
   const [vinegarSpicesCost, setVinegarSpicesCost] = useState<number>(1.60);
   const [laborCost, setLaborCost] = useState<number>(1.70);
 
-  const [retailPrice, setRetailPrice] = useState<number>(25.00);
-  const [wholesalePrice, setWholesalePrice] = useState<number>(16.00);
+  const [retailPrice, setRetailPrice] = useState<number>(15.00);
+  const [wholesalePrice, setWholesalePrice] = useState<number>(11.50);
   const [inventoryCount, setInventoryCount] = useState<number>(24);
   const [minStockAlert, setMinStockAlert] = useState<number>(12);
   const [formError, setFormError] = useState<string | null>(null);
@@ -67,12 +69,12 @@ export const ProductModal: React.FC = () => {
 
       setPeppersCost(2.50);
       setBottleCapCost(1.80);
-      setLabelCost(0.90);
+      setLabelCost(LABEL_UNIT_COST);
       setVinegarSpicesCost(1.60);
       setLaborCost(1.70);
 
-      setRetailPrice(25.00);
-      setWholesalePrice(16.00);
+      setRetailPrice(15.00);
+      setWholesalePrice(11.50);
       setInventoryCount(24);
       setMinStockAlert(12);
     }
@@ -89,6 +91,7 @@ export const ProductModal: React.FC = () => {
   const wholesaleMarginPct = wholesalePrice > 0 ? (unitProfitWholesale / wholesalePrice) * 100 : 0;
 
   const getSizeSkuTag = (size: BottleSize): string => {
+    if (size.startsWith('500 ml')) return '500';
     if (size.startsWith('250 ml')) return '250';
     if (size.startsWith('5 oz')) return '5OZ';
     if (size.startsWith('10 oz')) return '10OZ';
@@ -99,8 +102,20 @@ export const ProductModal: React.FC = () => {
 
   const handleBottleSizeChange = (nextSize: BottleSize) => {
     setBottleSize(nextSize);
-    if (!editingProduct && /^RA-NEW-(125|250|5OZ|10OZ|16OZ|1GAL)$/.test(sku)) {
-      setSku(`RA-NEW-${getSizeSkuTag(nextSize)}`);
+    if (!editingProduct) {
+      if (/^RA-NEW-(125|250|500|5OZ|10OZ|16OZ|1GAL)$/.test(sku)) {
+        setSku(`RA-NEW-${getSizeSkuTag(nextSize)}`);
+      }
+      if (nextSize.startsWith('500 ml')) {
+        setRetailPrice(45.00);
+        setWholesalePrice(32.00);
+      } else if (nextSize.startsWith('250 ml')) {
+        setRetailPrice(25.00);
+        setWholesalePrice(18.00);
+      } else if (nextSize.startsWith('125 ml')) {
+        setRetailPrice(15.00);
+        setWholesalePrice(11.50);
+      }
     }
   };
 
@@ -193,27 +208,34 @@ export const ProductModal: React.FC = () => {
             <h4 className="font-bold uppercase tracking-wider text-stone-500 text-[11px]">
               1. Sauce Profile
             </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-stone-700 font-medium mb-1">Sauce Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Ginger Fire, Pineapple Blaze, Coconut Blaze"
-                  className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-bold text-stone-900"
-                />
-              </div>
+            <div className="flex items-start gap-3">
+              <ProductLabelThumb
+                productName={name || 'Ginger Fire'}
+                explicitImage={editingProduct?.image}
+                size="sm"
+              />
+              <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-stone-700 font-medium mb-1">Sauce Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Ginger Fire, Pineapple Blaze, Coconut Blaze"
+                    className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-bold text-stone-900"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-stone-700 font-medium mb-1">SKU / Code</label>
-                <input
-                  type="text"
-                  value={sku}
-                  onChange={(e) => setSku(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-mono-numbers"
-                />
+                <div>
+                  <label className="block text-stone-700 font-medium mb-1">SKU / Code</label>
+                  <input
+                    type="text"
+                    value={sku}
+                    onChange={(e) => setSku(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-mono-numbers"
+                  />
+                </div>
               </div>
             </div>
 
@@ -264,8 +286,9 @@ export const ProductModal: React.FC = () => {
                   onChange={(e) => handleBottleSizeChange(e.target.value as BottleSize)}
                   className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-medium"
                 >
-                  <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz) - Standard</option>
-                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz) - Large</option>
+                  <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz) - Standard ($15)</option>
+                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz) - Large ($25)</option>
+                  <option value="500 ml (16.9 fl oz)">500 ml (16.9 fl oz) - Family ($45)</option>
                   <option value="5 oz (148ml)">5 oz (148ml) Woozy</option>
                   <option value="10 oz (296ml)">10 oz (296ml)</option>
                   <option value="16 oz (473ml)">16 oz (Pint)</option>
@@ -338,10 +361,10 @@ export const ProductModal: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-stone-600 mb-1">Vinyl Label & Seal ($)</label>
+                <label className="block text-stone-600 mb-1">Bottle Label ($2.00 std)</label>
                 <input
                   type="number"
-                  step="0.02"
+                  step="0.05"
                   value={labelCost}
                   onChange={(e) => setLabelCost(parseFloat(e.target.value) || 0)}
                   className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-mono-numbers"

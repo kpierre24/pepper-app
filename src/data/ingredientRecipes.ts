@@ -50,6 +50,7 @@ export function generateShoppingList(
   };
 
   const getVolumeMultiplier = (size: string): number => {
+    if (size.includes('500 ml')) return 4.0;
     if (size.includes('250 ml')) return 2.0;
     if (size.includes('148ml')) return 1.18;
     if (size.includes('296ml')) return 2.37;
@@ -70,7 +71,7 @@ export function generateShoppingList(
     const sizeKey = bottleSizeLabel.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase();
     const scaledBottles = bottles * getVolumeMultiplier(bottleSizeLabel);
 
-    const labelCost = prod?.costBreakdown.label ?? 0.9;
+    const labelCost = prod?.costBreakdown.label ?? 2.0;
     const bottleCost = prod?.costBreakdown.bottleAndCap ?? 1.8;
     const lowerName = col.productName.toLowerCase();
     const sourceLabel = `${col.productName} (${bottleSizeLabel.split(' ')[0]}${bottleSizeLabel.includes('ml') ? 'ml' : ''})`;

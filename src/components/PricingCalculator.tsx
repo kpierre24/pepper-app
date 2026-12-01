@@ -22,14 +22,14 @@ export const PricingCalculator: React.FC = () => {
   const [pepperLbs, setPepperLbs] = useState<number>(10); // lbs of fresh Scotch Bonnet peppers
   const [pepperCostPerLb, setPepperCostPerLb] = useState<number>(12.00); // $/lb
   const [bottleUnitCost, setBottleUnitCost] = useState<number>(1.80); // glass bottle, cap, dripper
-  const [labelUnitCost, setLabelUnitCost] = useState<number>(0.90); // premium vinyl label
+  const [labelUnitCost, setLabelUnitCost] = useState<number>(2.00); // $2.00 waterproof vinyl bottle label
   const [vinegarSpicesBatchCost, setVinegarSpicesBatchCost] = useState<number>(75.00); // batch ginger, pineapple, coconut, vinegar & spices
   const [laborHours, setLaborHours] = useState<number>(4.0); // prep + cook + bottle
   const [laborHourlyRate, setLaborHourlyRate] = useState<number>(20.00); // $/hr
 
   // Target Selling Prices
-  const [targetRetailPrice, setTargetRetailPrice] = useState<number>(25.00);
-  const [targetWholesalePrice, setTargetWholesalePrice] = useState<number>(16.00);
+  const [targetRetailPrice, setTargetRetailPrice] = useState<number>(15.00);
+  const [targetWholesalePrice, setTargetWholesalePrice] = useState<number>(11.50);
   const [heatLevel, setHeatLevel] = useState<number>(4);
 
   // Derived calculations
@@ -69,7 +69,9 @@ export const PricingCalculator: React.FC = () => {
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   const handleSaveToCatalog = () => {
-    const skuTag = bottleSize.startsWith('250 ml')
+    const skuTag = bottleSize.startsWith('500 ml')
+      ? '500'
+      : bottleSize.startsWith('250 ml')
       ? '250'
       : bottleSize.startsWith('5 oz')
       ? '5OZ'
@@ -173,11 +175,25 @@ export const PricingCalculator: React.FC = () => {
                 <label className="block text-xs font-bold text-stone-700 mb-1">Bottle Size</label>
                 <select
                   value={bottleSize}
-                  onChange={(e) => setBottleSize(e.target.value as BottleSize)}
+                  onChange={(e) => {
+                    const nextSize = e.target.value as BottleSize;
+                    setBottleSize(nextSize);
+                    if (nextSize.startsWith('500 ml')) {
+                      setTargetRetailPrice(45.0);
+                      setTargetWholesalePrice(32.0);
+                    } else if (nextSize.startsWith('250 ml')) {
+                      setTargetRetailPrice(25.0);
+                      setTargetWholesalePrice(18.0);
+                    } else if (nextSize.startsWith('125 ml')) {
+                      setTargetRetailPrice(15.0);
+                      setTargetWholesalePrice(11.5);
+                    }
+                  }}
                   className="w-full px-3 py-2 text-xs bg-stone-50 border border-stone-300 rounded-xl focus:ring-1 focus:ring-amber-500 font-semibold"
                 >
-                  <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz)</option>
-                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz)</option>
+                  <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz) — $15</option>
+                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz) — $25</option>
+                  <option value="500 ml (16.9 fl oz)">500 ml (16.9 fl oz) — $45</option>
                   <option value="5 oz (148ml)">5 oz (148ml)</option>
                   <option value="10 oz (296ml)">10 oz (296ml)</option>
                   <option value="16 oz (473ml)">16 oz (473ml)</option>
@@ -283,14 +299,14 @@ export const PricingCalculator: React.FC = () => {
               {/* Waterproof Vinyl Labels */}
               <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-200 space-y-2">
                 <div className="flex justify-between font-bold text-blue-950">
-                  <span>Vinyl Labels & Shrink Bands</span>
+                  <span>Bottle Labels ($2.00/btl)</span>
                   <span className="font-mono-numbers">${totalLabelsCost.toFixed(2)}</span>
                 </div>
                 <div>
-                  <label className="block text-[10px] text-stone-500">Cost per printed label ($)</label>
+                  <label className="block text-[10px] text-stone-500">Cost per bottle label ($)</label>
                   <input
                     type="number"
-                    step="0.02"
+                    step="0.05"
                     value={labelUnitCost}
                     onChange={(e) => setLabelUnitCost(Number(e.target.value))}
                     className="w-full px-2 py-1 bg-white border border-stone-300 rounded font-mono-numbers mt-1"
@@ -402,7 +418,7 @@ export const PricingCalculator: React.FC = () => {
               <input
                 type="range"
                 min="10"
-                max="40"
+                max="75"
                 step="0.50"
                 value={targetRetailPrice}
                 onChange={(e) => setTargetRetailPrice(Number(e.target.value))}
@@ -442,7 +458,7 @@ export const PricingCalculator: React.FC = () => {
               <input
                 type="range"
                 min="8"
-                max="30"
+                max="55"
                 step="0.50"
                 value={targetWholesalePrice}
                 onChange={(e) => setTargetWholesalePrice(Number(e.target.value))}
