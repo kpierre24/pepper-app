@@ -66,11 +66,11 @@ export const DashboardOverview: React.FC = () => {
     };
 
     const sizeStats: Record<
-      '125ml' | '250ml',
+      '125ml' | '200ml',
       { label: string; bottles: number; revenue: number; profit: number }
     > = {
       '125ml': { label: '125 ml (4.2 fl oz)', bottles: 0, revenue: 0, profit: 0 },
-      '250ml': { label: '250 ml (8.4 fl oz)', bottles: 0, revenue: 0, profit: 0 },
+      '200ml': { label: '200 ml (6.8 fl oz)', bottles: 0, revenue: 0, profit: 0 },
     };
 
     periodOrders
@@ -84,8 +84,8 @@ export const DashboardOverview: React.FC = () => {
         bucket.profit += o.totalGrossProfit;
 
         o.items.forEach((item) => {
-          const is250 = item.bottleSize.includes('250');
-          const sKey = is250 ? '250ml' : '125ml';
+          const is200 = item.bottleSize.includes('200') || item.bottleSize.includes('250');
+          const sKey = is200 ? '200ml' : '125ml';
           const bCount =
             item.isBundle && item.bundleComponents
               ? item.bundleComponents.reduce(
@@ -222,7 +222,7 @@ export const DashboardOverview: React.FC = () => {
                 <span className="text-xs font-semibold uppercase tracking-wider text-amber-400 bg-amber-950/80 px-2.5 py-0.5 rounded-full border border-amber-700/50">
                   Trinidad & Tobago • Est. 2025
                 </span>
-                <span className="text-xs text-amber-200/80 font-medium">125 ml &amp; 250 ml Bottles</span>
+                <span className="text-xs text-amber-200/80 font-medium">125 ml &amp; 200 ml Bottles</span>
               </div>
               <h2 className="font-serif-brand text-2xl sm:text-3xl font-bold text-amber-50">
                 Welcome back, Renee
@@ -262,7 +262,7 @@ export const DashboardOverview: React.FC = () => {
               className="w-full h-full object-cover object-center"
             />
             <div className="absolute top-3 right-3 bg-amber-400 text-stone-950 px-2.5 py-1 rounded-full text-xs font-black shadow-lg font-mono-numbers">
-              125ml • 250ml
+              125ml • 200ml
             </div>
           </div>
         </div>
@@ -568,7 +568,7 @@ export const DashboardOverview: React.FC = () => {
               <PieChart className="w-4 h-4 text-stone-400" />
             </div>
             <p className="text-xs text-stone-500 mb-4">
-              Average production cost breakdown per bottle across 125 ml &amp; 250 ml (~${avgTotalCost.toFixed(2)} unit cost).
+              Average production cost breakdown per bottle across 125 ml &amp; 200 ml (~${avgTotalCost.toFixed(2)} unit cost).
             </p>
 
             {avgCostBreakdown && (
@@ -801,7 +801,7 @@ export const DashboardOverview: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
           <div>
             <h3 className="font-serif-brand text-lg font-bold text-stone-900">
-              Bottle Size Performance (125 ml vs 250 ml)
+              Bottle Size Performance (125 ml vs 200 ml)
             </h3>
             <p className="text-xs text-stone-500 mt-0.5">
               Compare unit throughput and profit contribution across your two bottle sizes.

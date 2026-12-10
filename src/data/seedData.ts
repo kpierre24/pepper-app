@@ -9,16 +9,16 @@ import {
 
 export { ARTISANAL_TRIO_IMAGE };
 
-export const OFFERING_250ML_PRODUCTS: Product[] = [
+export const OFFERING_200ML_PRODUCTS: Product[] = [
   {
-    id: 'prod-gf-250',
+    id: 'prod-gf-200',
     name: 'Ginger Fire',
-    sku: 'RA-GF-250',
+    sku: 'RA-GF-200',
     subtitle: 'Scotch Bonnet Pepper Sauce',
     flavorProfile: 'BOLD • AROMATIC • FIERY',
-    description: 'Generous 250 ml (8.45 fl oz) bottle of fresh aromatic ginger root fused with fiery Trinidad Scotch Bonnet peppers, garlic, and island spices.',
+    description: 'Generous 200 ml (6.76 fl oz) bottle of fresh aromatic ginger root fused with fiery Trinidad Scotch Bonnet peppers, garlic, and island spices.',
     heatLevel: 4,
-    bottleSize: '250 ml (8.4 fl oz)',
+    bottleSize: '200 ml (6.8 fl oz)',
     costBreakdown: {
       peppers: 4.80,
       bottleAndCap: 2.40,
@@ -37,14 +37,14 @@ export const OFFERING_250ML_PRODUCTS: Product[] = [
     origin: 'Trinidad & Tobago • Est. 2025',
   },
   {
-    id: 'prod-pb-250',
+    id: 'prod-pb-200',
     name: 'Pineapple Blaze',
-    sku: 'RA-PB-250',
+    sku: 'RA-PB-200',
     subtitle: 'Scotch Bonnet Pepper Sauce',
     flavorProfile: 'SWEET • TANGY • HOT',
-    description: 'Generous 250 ml (8.45 fl oz) bottle of ripe golden pineapple puree simmered with hot Scotch Bonnet peppers, fresh lime, and garlic. Vibrant sweet-heat tropical tang.',
+    description: 'Generous 200 ml (6.76 fl oz) bottle of ripe golden pineapple puree simmered with hot Scotch Bonnet peppers, fresh lime, and garlic. Vibrant sweet-heat tropical tang.',
     heatLevel: 3,
-    bottleSize: '250 ml (8.4 fl oz)',
+    bottleSize: '200 ml (6.8 fl oz)',
     costBreakdown: {
       peppers: 4.60,
       bottleAndCap: 2.40,
@@ -63,14 +63,14 @@ export const OFFERING_250ML_PRODUCTS: Product[] = [
     origin: 'Trinidad & Tobago • Est. 2025',
   },
   {
-    id: 'prod-cb-250',
+    id: 'prod-cb-200',
     name: 'Coconut Blaze',
-    sku: 'RA-CB-250',
+    sku: 'RA-CB-200',
     subtitle: 'Scotch Bonnet Pepper Sauce',
     flavorProfile: 'CREAMY • TROPICAL • SAVOURY',
-    description: 'Generous 250 ml (8.45 fl oz) bottle of rich velvety coconut milk balancing sharp Scotch Bonnet heat and savoury herbs. Keep refrigerated.',
+    description: 'Generous 200 ml (6.76 fl oz) bottle of rich velvety coconut milk balancing sharp Scotch Bonnet heat and savoury herbs. Keep refrigerated.',
     heatLevel: 3,
-    bottleSize: '250 ml (8.4 fl oz)',
+    bottleSize: '200 ml (6.8 fl oz)',
     costBreakdown: {
       peppers: 4.40,
       bottleAndCap: 2.40,
@@ -250,7 +250,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     image: LABEL_IMAGE_COCONUT,
     origin: 'Trinidad & Tobago • Est. 2025',
   },
-  ...OFFERING_250ML_PRODUCTS,
+  ...OFFERING_200ML_PRODUCTS,
   ...OFFERING_500ML_PRODUCTS,
 ];
 
@@ -582,16 +582,16 @@ export const INITIAL_SUPPLIES: SupplyItem[] = [
     notes: 'Cases of 24 bottles; fits 24-400 ribbed caps.',
   },
   {
-    id: 'sup-btl-250',
-    name: '250 ml Table Glass Bottles (Heavy Base)',
+    id: 'sup-btl-200',
+    name: '200 ml Table Glass Bottles (Heavy Base)',
     category: 'bottles',
-    bottleSizeTag: '250 ml (8.4 fl oz)',
+    bottleSizeTag: '200 ml (6.8 fl oz)',
     stockCount: 48,
     minStockAlert: 24,
     unit: 'pcs',
     unitCost: 1.65,
     supplier: 'Caribbean Glass & Bottle Co.',
-    notes: 'Cases of 12 bottles for NET 250 ml (8.45 fl oz) offerings.',
+    notes: 'Cases of 12 bottles for NET 200 ml (6.76 fl oz) offerings.',
   },
   {
     id: 'sup-caps-all',
@@ -603,7 +603,7 @@ export const INITIAL_SUPPLIES: SupplyItem[] = [
     unit: 'pcs',
     unitCost: 0.35,
     supplier: 'BottleCap Supply',
-    notes: 'Fits 125 ml, 250 ml & 500 ml necks.',
+    notes: 'Fits 125 ml, 200 ml & 500 ml necks.',
   },
   {
     id: 'sup-shrink-all',
@@ -630,16 +630,16 @@ export const INITIAL_SUPPLIES: SupplyItem[] = [
     notes: '$2.00/label — Pineapple Blaze, Ginger Fire & Coconut Blaze 125 ml.',
   },
   {
-    id: 'sup-lbl-250',
-    name: 'Waterproof Vinyl Labels — 250 ml Trio Set',
+    id: 'sup-lbl-200',
+    name: 'Waterproof Vinyl Labels — 200 ml Trio Set',
     category: 'labels',
-    bottleSizeTag: '250 ml (8.4 fl oz)',
+    bottleSizeTag: '200 ml (6.8 fl oz)',
     stockCount: 40,
     minStockAlert: 24,
     unit: 'pcs',
     unitCost: LABEL_UNIT_COST,
     supplier: 'Island Print Studio',
-    notes: '$2.00/label — NET 250 ml (8.45 fl oz) 300dpi arched waterproof labels.',
+    notes: '$2.00/label — NET 200 ml (6.76 fl oz) 300dpi arched waterproof labels.',
   },
   ...OFFERING_500ML_SUPPLIES,
   {

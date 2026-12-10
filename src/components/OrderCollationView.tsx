@@ -23,6 +23,11 @@ import {
 import { ConfirmationModal } from './ConfirmationModal';
 import { ProductLabelThumb } from './ProductLabelThumb';
 import { LABEL_UNIT_COST, formatBottleSizeDisplay } from '../data/labelAssets';
+import {
+  applyFifoLotsToItems,
+  buildOrderBatchSummary,
+  suggestFifoBatchForProduct,
+} from '../utils/batchTraceability';
 
 export const OrderCollationView: React.FC = () => {
   const {
@@ -31,6 +36,7 @@ export const OrderCollationView: React.FC = () => {
     batches,
     supplies,
     pendingCollation,
+    updateOrder,
     updateOrderStatus,
     fulfillOrder,
     setViewingInvoiceOrder,
@@ -76,8 +82,8 @@ export const OrderCollationView: React.FC = () => {
     const needed125 = pendingCollation
       .filter((c) => c.bottleSize.includes('125'))
       .reduce((s, c) => s + c.totalBottlesOrdered, 0);
-    const needed250 = pendingCollation
-      .filter((c) => c.bottleSize.includes('250'))
+    const needed200 = pendingCollation
+      .filter((c) => c.bottleSize.includes('200') || c.bottleSize.includes('250'))
       .reduce((s, c) => s + c.totalBottlesOrdered, 0);
     const needed500 = pendingCollation
       .filter((c) => c.bottleSize.includes('500'))
@@ -90,8 +96,8 @@ export const OrderCollationView: React.FC = () => {
         const tag = s.bottleSizeTag || '';
         const required = tag.includes('125')
           ? needed125
-          : tag.includes('250')
-          ? needed250
+          : tag.includes('200') || tag.includes('250')
+          ? needed200
           : tag.includes('500')
           ? needed500
           : neededAll;
@@ -681,6 +687,31 @@ export const OrderCollationView: React.FC = () => {
                         <span>Fulfill</span>
                       </button>
 
+                      {batches.length > 0 &&
+                        ord.items.some((item) =>
+                          item.isBundle && item.bundleComponents
+                            ? item.bundleComponents.some((bc) => !bc.batchCode)
+                            : !item.batchCode
+                        ) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextItems = applyFifoLotsToItems(ord.items, batches, orders, {
+                                excludeOrderId: ord.id,
+                                overwrite: false,
+                              });
+                              updateOrder(ord.id, {
+                                items: nextItems,
+                                batchCode: buildOrderBatchSummary(nextItems, ord.batchCode),
+                              });
+                            }}
+                            className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-semibold rounded-lg cursor-pointer"
+                            title="Auto-assign oldest unexpired batch lots (FIFO) to each item"
+                          >
+                            Assign FIFO Lots
+                          </button>
+                        )}
+
                       <button
                         onClick={() => setViewingInvoiceOrder(ord)}
                         className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-medium rounded-lg cursor-pointer"
@@ -773,6 +804,49 @@ export const OrderCollationView: React.FC = () => {
                               <span className="text-[10px] text-stone-400 block">
                                 {formatBottleSizeDisplay(item.bottleSize)}
                               </span>
+                              {item.isBundle && item.bundleComponents ? (
+                                <span className="text-[10px] font-mono-numbers text-amber-900 block mt-0.5">
+                                  {item.bundleComponents
+                                    .map((bc) => {
+                                      const fifo = !bc.batchCode
+                                        ? suggestFifoBatchForProduct(bc.productId, batches, orders, {
+                                            excludeOrderId: ord.id,
+                                          })
+                                        : null;
+                                      const tag = bc.batchCode
+                                        ? bc.batchCode
+                                        : fifo
+                                        ? `FIFO ${fifo.batch.batchCode}`
+                                        : null;
+                                      return tag ? `${bc.productName.split(' ')[0]}:${tag}` : null;
+                                    })
+                                    .filter(Boolean)
+                                    .join(' · ') || 'No lot assigned'}
+                                </span>
+                              ) : (
+                                (() => {
+                                  const fifo = !item.batchCode
+                                    ? suggestFifoBatchForProduct(item.productId, batches, orders, {
+                                        excludeOrderId: ord.id,
+                                      })
+                                    : null;
+                                  if (item.batchCode) {
+                                    return (
+                                      <span className="text-[10px] font-mono-numbers font-semibold text-emerald-800 block mt-0.5">
+                                        Lot: {item.batchCode}
+                                      </span>
+                                    );
+                                  }
+                                  if (fifo) {
+                                    return (
+                                      <span className="text-[10px] font-mono-numbers text-amber-800 block mt-0.5">
+                                        Pull FIFO: {fifo.batch.batchCode} ({fifo.remainingBottles} left)
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                })()
+                              )}
                               {needsRefrigeration && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-800 mt-0.5">
                                   <Snowflake className="w-3 h-3 text-sky-700" />

@@ -14,11 +14,18 @@ import {
 import { ConfirmationModal } from './ConfirmationModal';
 import { ProductLabelThumb } from './ProductLabelThumb';
 import { LABEL_UNIT_COST, formatBottleSizeDisplay } from '../data/labelAssets';
+import {
+  getProductBatchesFifo,
+  suggestFifoBatchForProduct,
+  applyFifoLotsToItems,
+  buildOrderBatchSummary,
+} from '../utils/batchTraceability';
 
 export const OrderModal: React.FC = () => {
   const {
     products,
     customers,
+    orders,
     batches,
     isNewOrderModalOpen,
     setIsNewOrderModalOpen,
@@ -125,7 +132,6 @@ export const OrderModal: React.FC = () => {
       setStatus('pending');
       setPaymentStatus('pending');
       setDueDate('');
-      setBatchCode(batches[0]?.batchCode || '');
       setNotes('');
       setDiscount(0);
       setDeliveryFee(0);
@@ -136,6 +142,9 @@ export const OrderModal: React.FC = () => {
           (preselectedProductId && products.find((prod) => prod.id === preselectedProductId)) ||
           products[0];
         const unitPrice = initialWholesale ? p.wholesalePrice : p.retailPrice;
+        const fifo = suggestFifoBatchForProduct(p.id, batches, orders);
+        const fifoCode = fifo?.batch.batchCode;
+        setBatchCode(fifoCode || '');
         setItems([
           {
             productId: p.id,
@@ -148,9 +157,11 @@ export const OrderModal: React.FC = () => {
             subtotal: Number((unitPrice * 3).toFixed(2)),
             subtotalCost: Number((p.productionCost * 3).toFixed(2)),
             subtotalProfit: Number(((unitPrice - p.productionCost) * 3).toFixed(2)),
+            batchCode: fifoCode,
           },
         ]);
       } else {
+        setBatchCode('');
         setItems([]);
       }
     }
@@ -174,12 +185,12 @@ export const OrderModal: React.FC = () => {
         let nextUnitPrice = item.unitPrice;
         if (item.isBundle) {
           const is500 = item.bottleSize.includes('500');
-          const is250 = item.bottleSize.includes('250');
+          const is200 = item.bottleSize.includes('200') || item.bottleSize.includes('250');
           nextUnitPrice = is500
             ? nextWholesale
               ? 90
               : 120
-            : is250
+            : is200
             ? nextWholesale
               ? 50
               : 68
@@ -209,6 +220,9 @@ export const OrderModal: React.FC = () => {
     if (products.length === 0) return;
     const p = products[0];
     const price = isWholesaleCustomer ? p.wholesalePrice : p.retailPrice;
+    const fifo = suggestFifoBatchForProduct(p.id, batches, orders, {
+      excludeOrderId: editingOrder?.id,
+    });
 
     setItems((prev) => [
       ...prev,
@@ -223,31 +237,38 @@ export const OrderModal: React.FC = () => {
         subtotal: price,
         subtotalCost: p.productionCost,
         subtotalProfit: Number((price - p.productionCost).toFixed(2)),
+        batchCode: fifo?.batch.batchCode,
       },
     ]);
   };
 
-  // Add Tropical Trio Bundle (3-Sauce Set in 125 ml, 250 ml or 500 ml)
+  // Add Tropical Trio Bundle (3-Sauce Set in 125 ml, 200 ml or 500 ml)
   const addTrioBundleRow = (
-    targetSize: '125 ml (4.2 fl oz)' | '250 ml (8.4 fl oz)' | '500 ml (16.9 fl oz)'
+    targetSize: '125 ml (4.2 fl oz)' | '200 ml (6.8 fl oz)' | '500 ml (16.9 fl oz)'
   ) => {
     const sizedProducts = products.filter((p) => p.bottleSize === targetSize);
     const trioProducts = (sizedProducts.length >= 3 ? sizedProducts : products).slice(0, 3);
     if (trioProducts.length === 0) return;
 
-    const bundleComponents: BundleComponent[] = trioProducts.map((p) => ({
-      productId: p.id,
-      productName: p.name,
-      quantityPerBundle: 1,
-    }));
+    const bundleComponents: BundleComponent[] = trioProducts.map((p) => {
+      const fifo = suggestFifoBatchForProduct(p.id, batches, orders, {
+        excludeOrderId: editingOrder?.id,
+      });
+      return {
+        productId: p.id,
+        productName: p.name,
+        quantityPerBundle: 1,
+        ...(fifo ? { batchCode: fifo.batch.batchCode } : {}),
+      };
+    });
 
     const is500 = targetSize.includes('500');
-    const is250 = targetSize.includes('250');
+    const is200 = targetSize.includes('200');
     const unitPrice = is500
       ? isWholesaleCustomer
         ? 90.0
         : 120.0
-      : is250
+      : is200
       ? isWholesaleCustomer
         ? 50.0
         : 68.0
@@ -264,13 +285,13 @@ export const OrderModal: React.FC = () => {
       {
         productId: is500
           ? 'bundle-tropical-trio-500'
-          : is250
-          ? 'bundle-tropical-trio-250'
+          : is200
+          ? 'bundle-tropical-trio-200'
           : 'bundle-tropical-trio',
         productName: is500
           ? 'Tropical Trio Bundle — 500 ml (3-Sauce Set)'
-          : is250
-          ? 'Tropical Trio Bundle — 250 ml (3-Sauce Set)'
+          : is200
+          ? 'Tropical Trio Bundle — 200 ml (3-Sauce Set)'
           : 'Tropical Trio Bundle — 125 ml (3-Sauce Set)',
         bottleSize: targetSize,
         heatLevel: 4,
@@ -306,6 +327,10 @@ export const OrderModal: React.FC = () => {
             updated.unitProductionCost = p.productionCost;
             const isWholesale = customers.find((c) => c.id === customerId)?.type === 'wholesale';
             updated.unitPrice = isWholesale ? p.wholesalePrice : p.retailPrice;
+            const fifo = suggestFifoBatchForProduct(p.id, batches, orders, {
+              excludeOrderId: editingOrder?.id,
+            });
+            updated.batchCode = fifo?.batch.batchCode;
           }
         }
 
@@ -315,6 +340,35 @@ export const OrderModal: React.FC = () => {
         return updated;
       })
     );
+  };
+
+  const updateBundleComponentBatch = (
+    itemIndex: number,
+    compIndex: number,
+    nextBatchCode: string
+  ) => {
+    setItems((prev) =>
+      prev.map((item, i) => {
+        if (i !== itemIndex || !item.bundleComponents) return item;
+        const nextComponents = item.bundleComponents.map((bc, bi) =>
+          bi === compIndex ? { ...bc, batchCode: nextBatchCode || undefined } : bc
+        );
+        return {
+          ...item,
+          bundleComponents: nextComponents,
+        };
+      })
+    );
+  };
+
+  const handleAutoFillFifoLots = () => {
+    const updated = applyFifoLotsToItems(items, batches, orders, {
+      excludeOrderId: editingOrder?.id,
+      overwrite: true,
+    });
+    setItems(updated);
+    const summary = buildOrderBatchSummary(updated, batchCode);
+    if (summary) setBatchCode(summary);
   };
 
   // Live Calculations
@@ -381,7 +435,7 @@ export const OrderModal: React.FC = () => {
       status,
       paymentStatus,
       paidAt,
-      batchCode: batchCode.trim() || undefined,
+      batchCode: buildOrderBatchSummary(items, batchCode),
       notes: notes.trim(),
       dueDate: dueDate || undefined,
       tags,
@@ -569,11 +623,11 @@ export const OrderModal: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => addTrioBundleRow('250 ml (8.4 fl oz)')}
+                    onClick={() => addTrioBundleRow('200 ml (6.8 fl oz)')}
                     className="text-xs font-bold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-400 px-3 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-700" />
-                    <span>+ 250 ml Trio ({isWholesaleCustomer ? '$50' : '$68'})</span>
+                    <span>+ 200 ml Trio ({isWholesaleCustomer ? '$50' : '$68'})</span>
                   </button>
                   <button
                     type="button"
@@ -591,6 +645,16 @@ export const OrderModal: React.FC = () => {
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Single Sauce</span>
                   </button>
+                  {batches.length > 0 && items.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleAutoFillFifoLots}
+                      className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-3 py-1 rounded-lg cursor-pointer transition"
+                      title="Auto-assign oldest unexpired batch lots with available yield (FIFO)"
+                    >
+                      Auto-fill FIFO Lots
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -704,6 +768,123 @@ export const OrderModal: React.FC = () => {
                         </button>
                       )}
                     </div>
+
+                    {/* Per-Item / Per-Component Batch Lot Traceability (FIFO) */}
+                    {item.isBundle && item.bundleComponents && item.bundleComponents.length > 0 ? (
+                      <div className="col-span-12 pt-2 mt-1 border-t border-amber-200/80 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {item.bundleComponents.map((bc, bcIdx) => {
+                          const avail = getProductBatchesFifo(bc.productId, batches, orders, {
+                            excludeOrderId: editingOrder?.id,
+                          });
+                          const fifo = suggestFifoBatchForProduct(bc.productId, batches, orders, {
+                            excludeOrderId: editingOrder?.id,
+                          });
+                          const listId = `bundle-lot-${idx}-${bcIdx}`;
+                          return (
+                            <div key={`${bc.productId}-${bcIdx}`} className="bg-white/90 rounded-lg border border-amber-200 p-2">
+                              <div className="flex items-center justify-between gap-1 mb-1">
+                                <span className="text-[10px] font-bold text-amber-950 truncate">
+                                  {bc.productName} Lot
+                                </span>
+                                {fifo && bc.batchCode !== fifo.batch.batchCode && !isLockedTerminal && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateBundleComponentBatch(idx, bcIdx, fifo.batch.batchCode)
+                                    }
+                                    className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 underline cursor-pointer shrink-0"
+                                    title={`Use oldest unexpired batch (${fifo.remainingBottles} est. left)`}
+                                  >
+                                    FIFO: {fifo.batch.batchCode}
+                                  </button>
+                                )}
+                                {fifo && bc.batchCode === fifo.batch.batchCode && (
+                                  <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                                    FIFO ({fifo.remainingBottles} left)
+                                  </span>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                list={listId}
+                                disabled={isLockedTerminal}
+                                maxLength={60}
+                                value={bc.batchCode || ''}
+                                onChange={(e) =>
+                                  updateBundleComponentBatch(idx, bcIdx, e.target.value)
+                                }
+                                placeholder={fifo ? `FIFO: ${fifo.batch.batchCode}` : 'Batch lot code'}
+                                className="w-full px-2 py-1 bg-stone-50 border border-stone-300 rounded font-mono-numbers text-[11px] disabled:opacity-60"
+                              />
+                              <datalist id={listId}>
+                                {avail.map((a) => (
+                                  <option key={a.batch.id} value={a.batch.batchCode}>
+                                    {a.batch.batchCode} · Cooked {a.batch.cookedDate} · {a.remainingBottles} left{a.isExpired ? ' (EXPIRED)' : ''}
+                                  </option>
+                                ))}
+                              </datalist>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      (() => {
+                        const avail = getProductBatchesFifo(item.productId, batches, orders, {
+                          excludeOrderId: editingOrder?.id,
+                        });
+                        const fifo = suggestFifoBatchForProduct(item.productId, batches, orders, {
+                          excludeOrderId: editingOrder?.id,
+                        });
+                        const listId = `item-lot-${idx}`;
+                        return (
+                          <div className="col-span-12 pt-2 mt-1 border-t border-stone-200/80 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 shrink-0">
+                                Item Lot:
+                              </span>
+                              <input
+                                type="text"
+                                list={listId}
+                                disabled={isLockedTerminal}
+                                maxLength={60}
+                                value={item.batchCode || ''}
+                                onChange={(e) =>
+                                  updateItem(idx, { batchCode: e.target.value || undefined })
+                                }
+                                placeholder={fifo ? `FIFO: ${fifo.batch.batchCode}` : 'Assign batch lot code...'}
+                                className="flex-1 max-w-xs px-2 py-1 bg-white border border-stone-300 rounded-md font-mono-numbers text-[11px] disabled:opacity-60"
+                              />
+                              <datalist id={listId}>
+                                {avail.map((a) => (
+                                  <option key={a.batch.id} value={a.batch.batchCode}>
+                                    {a.batch.batchCode} · Cooked {a.batch.cookedDate} · Best By {a.batch.bestByDate} · {a.remainingBottles} left{a.isExpired ? ' (EXPIRED)' : ''}
+                                  </option>
+                                ))}
+                              </datalist>
+                            </div>
+                            {fifo ? (
+                              item.batchCode === fifo.batch.batchCode ? (
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-mono-numbers">
+                                  ✓ FIFO: {fifo.batch.batchCode} ({fifo.remainingBottles} est. left · BB {fifo.batch.bestByDate})
+                                </span>
+                              ) : !isLockedTerminal ? (
+                                <button
+                                  type="button"
+                                  onClick={() => updateItem(idx, { batchCode: fifo.batch.batchCode })}
+                                  className="text-[10px] font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2 py-0.5 rounded-md cursor-pointer font-mono-numbers transition"
+                                >
+                                  Use FIFO: {fifo.batch.batchCode} ({fifo.remainingBottles} left)
+                                </button>
+                              ) : null
+                            ) : (
+                              <span className="text-[10px] text-stone-400 italic">
+                                No batches logged yet for this SKU
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()
+                    )}
                   </div>
                 ))}
               </div>

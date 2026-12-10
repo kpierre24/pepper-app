@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   Product,
+  CostBreakdown,
   Customer,
   Order,
   OrderItem,
@@ -35,7 +36,7 @@ import {
   INITIAL_PRODUCTS,
   INITIAL_CUSTOMERS,
   INITIAL_ORDERS,
-  OFFERING_250ML_PRODUCTS,
+  OFFERING_200ML_PRODUCTS,
   OFFERING_500ML_PRODUCTS,
   OFFERING_500ML_SUPPLIES,
   INITIAL_SUPPLIES,
@@ -130,6 +131,9 @@ interface AppContextType {
   // Product CRUD
   addProduct: (product: Omit<Product, 'id'>) => Product;
   updateProduct: (id: string, updates: Partial<Product>) => void;
+  batchUpdateProductCosts: (
+    updates: Array<{ id: string; costBreakdown: CostBreakdown; productionCost: number }>
+  ) => void;
   deleteProduct: (id: string) => void;
   adjustStock: (id: string, delta: number) => void;
 
@@ -358,6 +362,9 @@ const serializeOrderItemForFirestore = (item: OrderItem) => {
     subtotalCost: Math.max(0, finiteNum(item.subtotalCost, 0)),
     subtotalProfit: finiteNum(item.subtotalProfit, 0),
   };
+  if (item.batchCode && item.batchCode.trim()) {
+    base.batchCode = trunc(item.batchCode.trim(), 60);
+  }
   if (item.isBundle) {
     base.isBundle = true;
   }
@@ -366,6 +373,9 @@ const serializeOrderItemForFirestore = (item: OrderItem) => {
       productId: trunc(bc.productId, 128) || 'prod-custom',
       productName: trunc(bc.productName, 120) || 'Sauce',
       quantityPerBundle: Math.max(1, finiteNum(bc.quantityPerBundle, 1)),
+      ...(bc.batchCode && bc.batchCode.trim()
+        ? { batchCode: trunc(bc.batchCode.trim(), 60) }
+        : {}),
     }));
   }
   return base;
@@ -554,12 +564,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const saved = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
       if (!saved) return INITIAL_PRODUCTS;
       let parsed: Product[] = JSON.parse(saved);
-      const has250ml = parsed.some((p) => p.bottleSize?.includes('250 ml'));
+      const has200ml = parsed.some(
+        (p) => p.bottleSize?.includes('200 ml') || p.bottleSize?.includes('250 ml')
+      );
       const migratedFlag = localStorage.getItem('reneas_artisanal_250ml_migrated_v1');
-      if (!has250ml && !migratedFlag) {
+      if (!has200ml && !migratedFlag) {
         localStorage.setItem('reneas_artisanal_250ml_migrated_v1', '1');
         const existingIds = new Set(parsed.map((p) => p.id));
-        const additions = OFFERING_250ML_PRODUCTS.filter((p) => !existingIds.has(p.id));
+        const additions = OFFERING_200ML_PRODUCTS.filter((p) => !existingIds.has(p.id));
         parsed = [...parsed, ...additions];
       }
       const labelMigratedFlag = localStorage.getItem('reneas_artisanal_label_2usd_v1');
@@ -603,7 +615,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (!pricing3SizeFlag) {
         localStorage.setItem('reneas_artisanal_3size_pricing_v1', '1');
         const core125Ids = new Set(['prod-gf-125', 'prod-pb-125', 'prod-cb-125']);
-        const core250Ids = new Set(['prod-gf-250', 'prod-pb-250', 'prod-cb-250']);
+        const core200Ids = new Set([
+          'prod-gf-200',
+          'prod-pb-200',
+          'prod-cb-200',
+          'prod-gf-250',
+          'prod-pb-250',
+          'prod-cb-250',
+        ]);
         parsed = parsed.map((p) => {
           if (
             core125Ids.has(p.id) ||
@@ -619,8 +638,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             };
           }
           if (
-            core250Ids.has(p.id) ||
-            (p.bottleSize?.includes('250 ml') && Number(p.retailPrice) === 42)
+            core200Ids.has(p.id) ||
+            ((p.bottleSize?.includes('200 ml') || p.bottleSize?.includes('250 ml')) &&
+              Number(p.retailPrice) === 42)
           ) {
             return {
               ...p,
@@ -632,6 +652,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             };
           }
           return p;
+        });
+      }
+      const migrated200Flag = localStorage.getItem('reneas_artisanal_200ml_migrated_v1');
+      if (!migrated200Flag) {
+        localStorage.setItem('reneas_artisanal_200ml_migrated_v1', '1');
+        const legacy250Ids = new Set(['prod-gf-250', 'prod-pb-250', 'prod-cb-250']);
+        parsed = parsed.map((p) => {
+          if (!legacy250Ids.has(p.id) && !p.bottleSize?.includes('250')) {
+            return p;
+          }
+          return {
+            ...p,
+            bottleSize: '200 ml (6.8 fl oz)',
+            sku: p.sku.replace(/-250\b/g, '-200'),
+            description: p.description
+              .replace(/250\s*ml\s*\(8\.45\s*fl\s*oz\)/gi, '200 ml (6.76 fl oz)')
+              .replace(/250\s*ml\s*\(8\.4\s*fl\s*oz\)/gi, '200 ml (6.8 fl oz)')
+              .replace(/250\s*ml/gi, '200 ml'),
+          };
         });
       }
       return parsed;
@@ -705,6 +744,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const existingSupIds = new Set(parsed.map((s) => s.id));
         const supAdditions = OFFERING_500ML_SUPPLIES.filter((s) => !existingSupIds.has(s.id));
         parsed = [...parsed, ...supAdditions];
+      }
+      const sup200Flag = localStorage.getItem('reneas_artisanal_sup_200ml_v1');
+      if (!sup200Flag) {
+        localStorage.setItem('reneas_artisanal_sup_200ml_v1', '1');
+        parsed = parsed.map((s) => {
+          const has250 =
+            s.bottleSizeTag?.includes('250') ||
+            s.name?.includes('250') ||
+            s.notes?.includes('250');
+          if (!has250) return s;
+          return {
+            ...s,
+            name: s.name.replace(/250\s*ml/gi, '200 ml'),
+            bottleSizeTag: s.bottleSizeTag
+              ? s.bottleSizeTag
+                  .replace(/250\s*ml\s*\(8\.45?\s*fl\s*oz\)/gi, '200 ml (6.8 fl oz)')
+                  .replace(/250\s*ml/gi, '200 ml')
+                  .replace(/250ml/gi, '200ml')
+              : s.bottleSizeTag,
+            notes: s.notes
+              ? s.notes
+                  .replace(/250\s*ml\s*\(8\.45\s*fl\s*oz\)/gi, '200 ml (6.76 fl oz)')
+                  .replace(/250\s*ml/gi, '200 ml')
+              : s.notes,
+          };
+        });
       }
       return parsed;
     } catch (e) {
@@ -1088,23 +1153,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           await pushWorkspaceToFirestore(uid, latestDataRef.current);
         } else {
           const cloudFlagKey = `reneas_artisanal_250ml_cloud_${uid}`;
-          const hasCloud250ml = existingProdsSnap.docs.some((d) =>
-            String(d.data().bottleSize || '').includes('250 ml')
-          );
-          if (!hasCloud250ml && !localStorage.getItem(cloudFlagKey)) {
-            const batch250 = writeBatch(db);
+          const hasCloud200Or250ml = existingProdsSnap.docs.some((d) => {
+            const bs = String(d.data().bottleSize || '');
+            return bs.includes('200 ml') || bs.includes('250 ml');
+          });
+          if (!hasCloud200Or250ml && !localStorage.getItem(cloudFlagKey)) {
+            const batch200 = writeBatch(db);
             const existingIds = new Set(existingProdsSnap.docs.map((d) => d.id));
-            OFFERING_250ML_PRODUCTS.forEach((p) => {
+            OFFERING_200ML_PRODUCTS.forEach((p) => {
               const id = safeId(p.id, 'prod');
               if (!existingIds.has(id)) {
-                batch250.set(
+                batch200.set(
                   doc(db, 'users', uid, 'products', id),
                   serializeProductForFirestore({ ...p, id }, uid, true)
                 );
               }
             });
             try {
-              await batch250.commit();
+              await batch200.commit();
               localStorage.setItem(cloudFlagKey, '1');
             } catch (error) {
               if (isOfflineOrUnavailableError(error)) {
@@ -1226,14 +1292,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             localStorage.setItem(cloudLabelFlag, '1');
           }
 
-          // Upgrade cloud workspace to 3 bottle sizes (125 ml @ $15, 250 ml @ $25, 500 ml @ $45)
+          // Upgrade cloud workspace to 3 bottle sizes (125 ml @ $15, 200 ml @ $25, 500 ml @ $45)
           const cloud500AndPricingFlag = `reneas_artisanal_500ml_3size_cloud_${uid}`;
           if (!localStorage.getItem(cloud500AndPricingFlag)) {
             const sizeBatch = writeBatch(db);
             let hasSizeUpdates = false;
             const existingProdIds = new Set(existingProdsSnap.docs.map((d) => d.id));
             const core125Ids = new Set(['prod-gf-125', 'prod-pb-125', 'prod-cb-125']);
-            const core250Ids = new Set(['prod-gf-250', 'prod-pb-250', 'prod-cb-250']);
+            const core200Ids = new Set([
+              'prod-gf-200',
+              'prod-pb-200',
+              'prod-cb-200',
+              'prod-gf-250',
+              'prod-pb-250',
+              'prod-cb-250',
+            ]);
 
             OFFERING_500ML_PRODUCTS.forEach((p) => {
               const id = safeId(p.id, 'prod');
@@ -1251,9 +1324,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               const isCore125 =
                 core125Ids.has(d.id) ||
                 (String(data.bottleSize || '').includes('125 ml') && Number(data.retailPrice) === 25);
-              const isCore250 =
-                core250Ids.has(d.id) ||
-                (String(data.bottleSize || '').includes('250 ml') && Number(data.retailPrice) === 42);
+              const isCore200 =
+                core200Ids.has(d.id) ||
+                ((String(data.bottleSize || '').includes('200 ml') ||
+                  String(data.bottleSize || '').includes('250 ml')) &&
+                  Number(data.retailPrice) === 42);
 
               if (isCore125 && Number(data.retailPrice) !== 15) {
                 const merged: Product = {
@@ -1270,7 +1345,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   serializeProductForFirestore(merged, uid, false)
                 );
                 hasSizeUpdates = true;
-              } else if (isCore250 && Number(data.retailPrice) !== 25) {
+              } else if (isCore200 && Number(data.retailPrice) !== 25) {
                 const merged: Product = {
                   ...data,
                   id: d.id,
@@ -1314,6 +1389,81 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               }
             }
             localStorage.setItem(cloud500AndPricingFlag, '1');
+          }
+
+          // Migrate any legacy 250 ml cloud products and supplies to 200 ml ($25 price point preserved)
+          const cloud200mlFlag = `reneas_artisanal_200ml_cloud_${uid}`;
+          if (!localStorage.getItem(cloud200mlFlag)) {
+            const migrate200Batch = writeBatch(db);
+            let has200Updates = false;
+            const legacy250Ids = new Set(['prod-gf-250', 'prod-pb-250', 'prod-cb-250']);
+
+            existingProdsSnap.docs.forEach((d) => {
+              const data = d.data() as Product;
+              const isLegacy250 =
+                legacy250Ids.has(d.id) || String(data.bottleSize || '').includes('250');
+              if (!isLegacy250) return;
+              const merged: Product = {
+                ...data,
+                id: d.id,
+                bottleSize: '200 ml (6.8 fl oz)',
+                sku: String(data.sku || '').replace(/-250\b/g, '-200'),
+                description: String(data.description || '')
+                  .replace(/250\s*ml\s*\(8\.45\s*fl\s*oz\)/gi, '200 ml (6.76 fl oz)')
+                  .replace(/250\s*ml\s*\(8\.4\s*fl\s*oz\)/gi, '200 ml (6.8 fl oz)')
+                  .replace(/250\s*ml/gi, '200 ml'),
+              };
+              migrate200Batch.update(
+                doc(db, 'users', uid, 'products', d.id),
+                serializeProductForFirestore(merged, uid, false)
+              );
+              has200Updates = true;
+            });
+
+            if (supSnap && !supSnap.empty) {
+              supSnap.docs.forEach((d) => {
+                const sData = d.data() as SupplyItem;
+                const has250 =
+                  String(sData.bottleSizeTag || '').includes('250') ||
+                  String(sData.name || '').includes('250') ||
+                  String(sData.notes || '').includes('250');
+                if (!has250) return;
+                const mergedSup: SupplyItem = {
+                  ...sData,
+                  id: d.id,
+                  name: String(sData.name || '').replace(/250\s*ml/gi, '200 ml'),
+                  bottleSizeTag: sData.bottleSizeTag
+                    ? String(sData.bottleSizeTag)
+                        .replace(/250\s*ml\s*\(8\.45?\s*fl\s*oz\)/gi, '200 ml (6.8 fl oz)')
+                        .replace(/250\s*ml/gi, '200 ml')
+                        .replace(/250ml/gi, '200ml')
+                    : sData.bottleSizeTag,
+                  notes: sData.notes
+                    ? String(sData.notes)
+                        .replace(/250\s*ml\s*\(8\.45\s*fl\s*oz\)/gi, '200 ml (6.76 fl oz)')
+                        .replace(/250\s*ml/gi, '200 ml')
+                    : sData.notes,
+                };
+                migrate200Batch.update(
+                  doc(db, 'users', uid, 'supplies', d.id),
+                  serializeSupplyForFirestore(mergedSup, uid, false)
+                );
+                has200Updates = true;
+              });
+            }
+
+            if (has200Updates) {
+              try {
+                await migrate200Batch.commit();
+              } catch (error) {
+                if (isOfflineOrUnavailableError(error)) {
+                  needsBootstrapOnReconnect = true;
+                  return;
+                }
+                handleFirestoreError(error, OperationType.WRITE, `users/${uid}/products`);
+              }
+            }
+            localStorage.setItem(cloud200mlFlag, '1');
           }
         }
         needsBootstrapOnReconnect = false;
@@ -1761,41 +1911,86 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateProduct = (id: string, updates: Partial<Product>) => {
-    let mergedProduct: Product | null = null;
-    setProducts((prev) =>
-      prev.map((item) => {
-        if (item.id === id) {
-          const updated = { ...item, ...updates };
-          if (updates.costBreakdown) {
-            const cb = updates.costBreakdown;
-            updated.productionCost = Number(
-              (
-                cb.peppers +
-                cb.bottleAndCap +
-                cb.label +
-                cb.vinegarAndSpices +
-                cb.laborAndOverhead
-              ).toFixed(2)
-            );
-          }
-          mergedProduct = updated;
-          return updated;
-        }
-        return item;
-      })
-    );
+    const existing = products.find((item) => item.id === id);
+    if (!existing) return;
 
-    if (user && mergedProduct) {
+    const mergedProduct: Product = { ...existing, ...updates };
+    if (updates.costBreakdown) {
+      const cb = updates.costBreakdown;
+      mergedProduct.productionCost = Number(
+        (
+          cb.peppers +
+          cb.bottleAndCap +
+          cb.label +
+          cb.vinegarAndSpices +
+          cb.laborAndOverhead
+        ).toFixed(2)
+      );
+    }
+
+    setProducts((prev) => prev.map((item) => (item.id === id ? mergedProduct : item)));
+
+    if (user) {
       const uid = user.uid;
       const docId = safeId(id, 'prod');
       const path = `users/${uid}/products/${docId}`;
-      const snapshotProd: Product = { ...(mergedProduct as Product), id: docId };
+      const snapshotProd: Product = { ...mergedProduct, id: docId };
       void persistDocUpdateWithRecovery(
         user,
         doc(db, 'users', uid, 'products', docId),
         () => serializeProductForFirestore(snapshotProd, uid, false),
         () => serializeProductForFirestore(snapshotProd, uid, true),
         path
+      );
+    }
+  };
+
+  const batchUpdateProductCosts = (
+    updates: Array<{ id: string; costBreakdown: CostBreakdown; productionCost: number }>
+  ) => {
+    if (updates.length === 0) return;
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+
+    setProducts((prev) =>
+      prev.map((item) => {
+        const u = updateMap.get(item.id);
+        if (!u) return item;
+        return {
+          ...item,
+          costBreakdown: u.costBreakdown,
+          productionCost: u.productionCost,
+        };
+      })
+    );
+
+    const targets = products
+      .filter((p) => updateMap.has(p.id))
+      .map((p) => {
+        const u = updateMap.get(p.id)!;
+        return {
+          ...p,
+          costBreakdown: u.costBreakdown,
+          productionCost: u.productionCost,
+        };
+      });
+
+    if (user && targets.length > 0) {
+      const uid = user.uid;
+      void persistBatchWithRecovery(
+        user,
+        async () => {
+          const wb = writeBatch(db);
+          targets.forEach((prod) => {
+            const docId = safeId(prod.id, 'prod');
+            wb.update(
+              doc(db, 'users', uid, 'products', docId),
+              serializeProductForFirestore({ ...prod, id: docId }, uid, false)
+            );
+          });
+          await wb.commit();
+        },
+        OperationType.UPDATE,
+        `users/${uid}/products`
       );
     }
   };
@@ -1854,21 +2049,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateSupply = (id: string, updates: Partial<SupplyItem>) => {
-    let merged: SupplyItem | null = null;
-    setSupplies((prev) =>
-      prev.map((s) => {
-        if (s.id === id) {
-          merged = { ...s, ...updates };
-          return merged;
-        }
-        return s;
-      })
-    );
-    if (user && merged) {
+    const existing = supplies.find((s) => s.id === id);
+    if (!existing) return;
+    const merged: SupplyItem = { ...existing, ...updates };
+    setSupplies((prev) => prev.map((s) => (s.id === id ? merged : s)));
+    if (user) {
       const uid = user.uid;
       const docId = safeId(id, 'sup');
       const path = `users/${uid}/supplies/${docId}`;
-      const snapshotSup: SupplyItem = { ...(merged as SupplyItem), id: docId };
+      const snapshotSup: SupplyItem = { ...merged, id: docId };
       void persistDocUpdateWithRecovery(
         user,
         doc(db, 'users', uid, 'supplies', docId),
@@ -1985,14 +2174,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const supplyUpdates: { id: string; nextCount: number }[] = [];
     if (input.deductPackaging !== false) {
       const sizeIs500 = prod.bottleSize.includes('500');
-      const sizeIs250 = prod.bottleSize.includes('250');
+      const sizeIs200 = prod.bottleSize.includes('200') || prod.bottleSize.includes('250');
       const sizeIs125 = prod.bottleSize.includes('125');
       setSupplies((prev) =>
         prev.map((s) => {
           const matchesSize =
             s.bottleSizeTag === 'All' ||
             (sizeIs500 && s.bottleSizeTag?.includes('500')) ||
-            (sizeIs250 && s.bottleSizeTag?.includes('250')) ||
+            (sizeIs200 && (s.bottleSizeTag?.includes('200') || s.bottleSizeTag?.includes('250'))) ||
             (sizeIs125 && s.bottleSizeTag?.includes('125'));
           if (
             matchesSize &&
@@ -3501,6 +3690,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         savePlanningConfig,
         addProduct,
         updateProduct,
+        batchUpdateProductCosts,
         deleteProduct,
         adjustStock,
         addSupply,

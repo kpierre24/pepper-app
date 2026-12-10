@@ -18,7 +18,7 @@ export interface ProductLabelMeta {
   origin: string;
   keepRefrigerated: boolean;
   storageInstruction: string;
-  netVolume250Text: string;
+  netVolume200Text: string;
   accentHex: string;
   borderClass: string;
   surfaceTintClass: string;
@@ -36,7 +36,7 @@ export const SIGNATURE_LABELS: ProductLabelMeta[] = [
     origin: 'Trinidad & Tobago • Est. 2025',
     keepRefrigerated: false,
     storageInstruction: 'Refrigerate after opening',
-    netVolume250Text: 'NET 250 ml (8.45 fl oz)',
+    netVolume200Text: 'NET 200 ml (6.76 fl oz)',
     accentHex: '#d97706',
     borderClass: 'border-amber-300',
     surfaceTintClass: 'bg-amber-50/70',
@@ -52,7 +52,7 @@ export const SIGNATURE_LABELS: ProductLabelMeta[] = [
     origin: 'Trinidad & Tobago • Est. 2025',
     keepRefrigerated: false,
     storageInstruction: 'Refrigerate after opening',
-    netVolume250Text: 'NET 250 ml (8.45 fl oz)',
+    netVolume200Text: 'NET 200 ml (6.76 fl oz)',
     accentHex: '#dc2626',
     borderClass: 'border-red-300',
     surfaceTintClass: 'bg-red-50/70',
@@ -68,7 +68,7 @@ export const SIGNATURE_LABELS: ProductLabelMeta[] = [
     origin: 'Trinidad & Tobago • Est. 2025',
     keepRefrigerated: true,
     storageInstruction: 'Keep Refrigerated',
-    netVolume250Text: 'NET 250 ml (8.45 fl oz)',
+    netVolume200Text: 'NET 200 ml (6.76 fl oz)',
     accentHex: '#0369a1',
     borderClass: 'border-sky-300',
     surfaceTintClass: 'bg-sky-50/70',
@@ -100,7 +100,7 @@ export function getProductLabelMeta(
     origin: 'Trinidad & Tobago • Est. 2025',
     keepRefrigerated: false,
     storageInstruction: 'Refrigerate after opening',
-    netVolume250Text: 'NET 250 ml (8.45 fl oz)',
+    netVolume200Text: 'NET 200 ml (6.76 fl oz)',
     accentHex: '#57534e',
     borderClass: 'border-stone-200',
     surfaceTintClass: 'bg-stone-50',
@@ -112,6 +112,9 @@ export function getProductLabelMeta(
 export function formatBottleSizeDisplay(bottleSize: string): string {
   if (bottleSize.includes('500 ml')) {
     return 'NET 500 ml (16.9 fl oz)';
+  }
+  if (bottleSize.includes('200 ml')) {
+    return 'NET 200 ml (6.76 fl oz)';
   }
   if (bottleSize.includes('250 ml')) {
     return 'NET 250 ml (8.45 fl oz)';

@@ -98,7 +98,7 @@ const SCENARIO_PRESETS: Record<
   },
   realistic: {
     label: 'Realistic Base',
-    description: 'Balanced growth from 250 ml / 500 ml upsells, markets & wholesale accounts',
+    description: 'Balanced growth from 200 ml / 500 ml upsells, markets & wholesale accounts',
     potentialMarketRevenue: 600,
     potentialWholesaleRevenue: 480,
     potentialBundle250Revenue: 336,
@@ -1347,7 +1347,7 @@ export const SalesForecastView: React.FC = () => {
 
               <div>
                 <label className="block text-stone-600 font-medium mb-1">
-                  250 ml / 500 ml &amp; Trio Upsells ($/mo)
+                  200 ml / 500 ml &amp; Trio Upsells ($/mo)
                 </label>
                 <input
                   type="number"

@@ -281,8 +281,9 @@ export const LogBatchModal: React.FC = () => {
                 <strong>
                   {selectedProduct?.bottleSize.includes('500')
                     ? '500 ml'
-                    : selectedProduct?.bottleSize.includes('250')
-                    ? '250 ml'
+                    : selectedProduct?.bottleSize.includes('200') ||
+                      selectedProduct?.bottleSize.includes('250')
+                    ? '200 ml'
                     : '125 ml'}
                 </strong>{' '}
                 bottles, caps, bands &amp; labels (<strong className="font-mono-numbers">-{quantityCooked}</strong>) from Supplies

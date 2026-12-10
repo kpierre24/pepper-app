@@ -71,8 +71,8 @@ export const PricingCalculator: React.FC = () => {
   const handleSaveToCatalog = () => {
     const skuTag = bottleSize.startsWith('500 ml')
       ? '500'
-      : bottleSize.startsWith('250 ml')
-      ? '250'
+      : bottleSize.startsWith('200 ml')
+      ? '200'
       : bottleSize.startsWith('5 oz')
       ? '5OZ'
       : bottleSize.startsWith('10 oz')
@@ -181,7 +181,7 @@ export const PricingCalculator: React.FC = () => {
                     if (nextSize.startsWith('500 ml')) {
                       setTargetRetailPrice(45.0);
                       setTargetWholesalePrice(32.0);
-                    } else if (nextSize.startsWith('250 ml')) {
+                    } else if (nextSize.startsWith('200 ml')) {
                       setTargetRetailPrice(25.0);
                       setTargetWholesalePrice(18.0);
                     } else if (nextSize.startsWith('125 ml')) {
@@ -192,7 +192,7 @@ export const PricingCalculator: React.FC = () => {
                   className="w-full px-3 py-2 text-xs bg-stone-50 border border-stone-300 rounded-xl focus:ring-1 focus:ring-amber-500 font-semibold"
                 >
                   <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz) — $15</option>
-                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz) — $25</option>
+                  <option value="200 ml (6.8 fl oz)">200 ml (6.8 fl oz) — $25</option>
                   <option value="500 ml (16.9 fl oz)">500 ml (16.9 fl oz) — $45</option>
                   <option value="5 oz (148ml)">5 oz (148ml)</option>
                   <option value="10 oz (296ml)">10 oz (296ml)</option>

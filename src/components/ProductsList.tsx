@@ -15,6 +15,9 @@ import {
   AlertTriangle,
   X,
   QrCode,
+  RefreshCw,
+  TrendingDown,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   SIGNATURE_LABELS,
@@ -25,6 +28,11 @@ import {
 import { ProductLabelThumb } from './ProductLabelThumb';
 import { ConfirmationModal } from './ConfirmationModal';
 import { ProductQrModal } from './ProductQrModal';
+import {
+  ProductCogsImpact,
+  computeSupplyEditCogsImpacts,
+  computePackagingDriftImpacts,
+} from '../utils/supplyCogsSync';
 
 const SUPPLY_CATEGORY_LABELS: Record<SupplyCategory, string> = {
   bottles: 'Empty Glass Bottles',
@@ -41,6 +49,7 @@ export const ProductsList: React.FC = () => {
     supplies,
     setIsNewProductModalOpen,
     setEditingProduct,
+    batchUpdateProductCosts,
     deleteProduct,
     adjustStock,
     openLogBatchModal,
@@ -81,6 +90,57 @@ export const ProductsList: React.FC = () => {
   const [sSupplier, setSSupplier] = useState('');
   const [sNotes, setSNotes] = useState('');
 
+  // Supply-to-COGS sync review modal state
+  const [pendingCogsSync, setPendingCogsSync] = useState<{
+    title: string;
+    subtitle: string;
+    impacts: ProductCogsImpact[];
+  } | null>(null);
+  const [selectedSyncIds, setSelectedSyncIds] = useState<Record<string, boolean>>({});
+  const [cogsSyncToast, setCogsSyncToast] = useState<string | null>(null);
+
+  const packagingDriftImpacts = useMemo(
+    () => computePackagingDriftImpacts(products, supplies),
+    [products, supplies]
+  );
+
+  const driftByProductId = useMemo(
+    () => new Map(packagingDriftImpacts.map((imp) => [imp.product.id, imp])),
+    [packagingDriftImpacts]
+  );
+
+  const openCogsSyncReview = (
+    title: string,
+    subtitle: string,
+    impacts: ProductCogsImpact[]
+  ) => {
+    const initialSelected: Record<string, boolean> = {};
+    impacts.forEach((imp) => {
+      initialSelected[imp.product.id] = true;
+    });
+    setSelectedSyncIds(initialSelected);
+    setPendingCogsSync({ title, subtitle, impacts });
+  };
+
+  const applySelectedCogsSync = () => {
+    if (!pendingCogsSync) return;
+    const chosen = pendingCogsSync.impacts.filter((imp) => selectedSyncIds[imp.product.id]);
+    if (chosen.length > 0) {
+      batchUpdateProductCosts(
+        chosen.map((imp) => ({
+          id: imp.product.id,
+          costBreakdown: imp.nextCostBreakdown,
+          productionCost: imp.nextProductionCost,
+        }))
+      );
+      setCogsSyncToast(
+        `Updated COGS on ${chosen.length} product${chosen.length === 1 ? '' : 's'} from Supplies.`
+      );
+      setTimeout(() => setCogsSyncToast(null), 3500);
+    }
+    setPendingCogsSync(null);
+  };
+
   const lowStockSupplies = useMemo(
     () => supplies.filter((s) => s.stockCount <= s.minStockAlert),
     [supplies]
@@ -94,11 +154,19 @@ export const ProductsList: React.FC = () => {
     [supplies, supplyCategoryFilter]
   );
 
+  const normalizeSizeTagOption = (tag?: string): string => {
+    const t = (tag || '').toLowerCase();
+    if (t.includes('500')) return '500 ml (16.9 fl oz)';
+    if (t.includes('200') || t.includes('250')) return '200 ml (6.8 fl oz)';
+    if (t.includes('125')) return '125 ml (4.2 fl oz)';
+    return 'All';
+  };
+
   const openNewSupplyModal = () => {
     setEditingSupply(null);
     setSName('');
     setSCategory('bottles');
-    setSSizeTag('125ml');
+    setSSizeTag('125 ml (4.2 fl oz)');
     setSStockCount(48);
     setSMinAlert(24);
     setSUnit('bottles');
@@ -112,7 +180,7 @@ export const ProductsList: React.FC = () => {
     setEditingSupply(item);
     setSName(item.name);
     setSCategory(item.category);
-    setSSizeTag(item.bottleSizeTag || 'shared');
+    setSSizeTag(normalizeSizeTagOption(item.bottleSizeTag));
     setSStockCount(item.stockCount);
     setSMinAlert(item.minStockAlert);
     setSUnit(item.unit);
@@ -139,7 +207,17 @@ export const ProductsList: React.FC = () => {
     };
 
     if (editingSupply) {
+      const prevCost = editingSupply.unitCost;
       updateSupply(editingSupply.id, payload);
+      const updatedItem: SupplyItem = { ...editingSupply, ...payload };
+      const impacts = computeSupplyEditCogsImpacts(products, supplies, updatedItem, prevCost);
+      if (impacts.length > 0) {
+        openCogsSyncReview(
+          `Sync Recipe COGS — ${updatedItem.name}`,
+          `Unit cost changed from $${prevCost.toFixed(2)} to $${updatedItem.unitCost.toFixed(2)}. Review how this impacts each matching SKU's unit cost and margins:`,
+          impacts
+        );
+      }
     } else {
       addSupply(payload);
     }
@@ -254,7 +332,7 @@ export const ProductsList: React.FC = () => {
               <div className="bg-amber-400 text-stone-950 px-3.5 py-1.5 rounded-xl font-extrabold font-mono-numbers text-sm flex items-center gap-1.5 shadow-md">
                 <DollarSign className="w-4 h-4 -mr-1" />
                 <span>FROM $15.00</span>
-                <span className="text-xs font-medium text-stone-800 font-sans">· 125 ml, 250 ml &amp; 500 ml</span>
+                <span className="text-xs font-medium text-stone-800 font-sans">· 125 ml, 200 ml &amp; 500 ml</span>
               </div>
               <button
                 onClick={() => {
@@ -290,7 +368,7 @@ export const ProductsList: React.FC = () => {
                   <div className="w-full h-36 sm:h-44 rounded-xl bg-white/95 p-1.5 flex items-center justify-center overflow-hidden">
                     <img
                       src={lbl.labelImage}
-                      alt={`${lbl.displayName} 250ml label artwork`}
+                      alt={`${lbl.displayName} 200ml label artwork`}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-contain group-hover:scale-105 transition duration-300"
                     />
@@ -303,7 +381,7 @@ export const ProductsList: React.FC = () => {
                       {lbl.flavorProfile}
                     </div>
                     <div className="text-[10px] text-stone-400 truncate">
-                      {lbl.keepRefrigerated ? 'Keep Refrigerated' : lbl.netVolume250Text}
+                      {lbl.keepRefrigerated ? 'Keep Refrigerated' : lbl.netVolume200Text}
                     </div>
                   </div>
                 </button>
@@ -700,6 +778,33 @@ export const ProductsList: React.FC = () => {
                               </span>
                             </span>
                           </div>
+                          {(() => {
+                            const drift = driftByProductId.get(prod.id);
+                            if (!drift) return null;
+                            return (
+                              <div className="mt-2 pt-2 border-t border-amber-200/80 flex items-center justify-between gap-2 font-sans text-[11px]">
+                                <span className="text-amber-900">
+                                  Supplies pkg differs ({drift.costDelta >= 0 ? '+' : ''}
+                                  ${drift.costDelta.toFixed(2)}/btl → ${drift.nextProductionCost.toFixed(2)})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    batchUpdateProductCosts([
+                                      {
+                                        id: prod.id,
+                                        costBreakdown: drift.nextCostBreakdown,
+                                        productionCost: drift.nextProductionCost,
+                                      },
+                                    ])
+                                  }
+                                  className="px-2 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded font-semibold cursor-pointer shrink-0"
+                                >
+                                  Sync COGS
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -841,18 +946,36 @@ export const ProductsList: React.FC = () => {
                 </h2>
               </div>
               <p className="text-xs sm:text-sm text-stone-500 mt-1">
-                Track empty 125 ml, 250 ml &amp; 500 ml glass bottles, caps, tamper shrink bands, vinyl labels, and fresh Scotch Bonnets.
+                Track empty 125 ml, 200 ml &amp; 500 ml glass bottles, caps, tamper shrink bands, vinyl labels, and fresh Scotch Bonnets.
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={openNewSupplyModal}
-              className="flex items-center gap-2 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-md border border-red-400/40 cursor-pointer whitespace-nowrap self-start sm:self-auto transition"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Supply Item</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {packagingDriftImpacts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCogsSyncReview(
+                      'Sync Packaging Costs to Catalog COGS',
+                      'Your current Supplies unit costs (bottles, caps/seals, labels) differ from these catalog recipes. Select SKUs to update:',
+                      packagingDriftImpacts
+                    )
+                  }
+                  className="flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold text-xs px-3.5 py-2.5 rounded-xl border border-amber-300 cursor-pointer whitespace-nowrap transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-800" />
+                  <span>Sync Recipe COGS ({packagingDriftImpacts.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNewSupplyModal}
+                className="flex items-center gap-2 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-md border border-red-400/40 cursor-pointer whitespace-nowrap transition"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Supply Item</span>
+              </button>
+            </div>
           </div>
 
           {lowStockSupplies.length > 0 && (
@@ -1045,7 +1168,7 @@ export const ProductsList: React.FC = () => {
                   maxLength={120}
                   value={sName}
                   onChange={(e) => setSName(e.target.value)}
-                  placeholder="e.g. 250 ml Glass Woozy Bottles (Empty)"
+                  placeholder="e.g. 200 ml Glass Woozy Bottles (Empty)"
                   className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl"
                 />
               </div>
@@ -1072,10 +1195,10 @@ export const ProductsList: React.FC = () => {
                     onChange={(e) => setSSizeTag(e.target.value)}
                     className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl"
                   >
-                    <option value="125ml">125 ml</option>
-                    <option value="250ml">250 ml</option>
-                    <option value="500ml">500 ml</option>
-                    <option value="shared">Shared (All Bottles)</option>
+                    <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz)</option>
+                    <option value="200 ml (6.8 fl oz)">200 ml (6.8 fl oz)</option>
+                    <option value="500 ml (16.9 fl oz)">500 ml (16.9 fl oz)</option>
+                    <option value="All">Shared (All Bottles)</option>
                   </select>
                 </div>
               </div>
@@ -1218,6 +1341,141 @@ export const ProductsList: React.FC = () => {
       />
       {/* Product QR Code Generator Modal */}
       <ProductQrModal product={qrProduct} onClose={() => setQrProduct(null)} />
+
+      {/* Supply-to-COGS Sync Review Modal */}
+      {pendingCogsSync && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl border border-stone-200 overflow-hidden my-6">
+            <div className="bg-amber-950 text-white px-6 py-4 flex items-center justify-between border-b border-amber-900">
+              <div className="flex items-center gap-2.5">
+                <RefreshCw className="w-5 h-5 text-amber-300" />
+                <div>
+                  <h3 className="font-serif-brand text-lg font-bold">{pendingCogsSync.title}</h3>
+                  <p className="text-xs text-amber-300">
+                    Keep recipe production costs &amp; margins aligned with supplier prices
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingCogsSync(null)}
+                className="p-1 text-amber-200 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+              <p className="text-stone-600">{pendingCogsSync.subtitle}</p>
+
+              <div className="space-y-2.5">
+                {pendingCogsSync.impacts.map((imp) => {
+                  const isChecked = Boolean(selectedSyncIds[imp.product.id]);
+                  const isCostIncrease = imp.costDelta > 0;
+                  const lowWholesaleMargin = imp.nextWholesaleMarginPct < 25;
+                  return (
+                    <label
+                      key={imp.product.id}
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border cursor-pointer transition ${
+                        isChecked
+                          ? 'bg-amber-50/60 border-amber-300'
+                          : 'bg-stone-50 border-stone-200 opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) =>
+                            setSelectedSyncIds((prev) => ({
+                              ...prev,
+                              [imp.product.id]: e.target.checked,
+                            }))
+                          }
+                          className="mt-1 rounded text-amber-700 focus:ring-amber-500"
+                        />
+                        <div>
+                          <div className="font-bold text-stone-900 text-sm">
+                            {imp.product.name}{' '}
+                            <span className="text-xs font-normal text-stone-500">
+                              ({formatBottleSizeDisplay(imp.product.bottleSize)})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-stone-500 mt-0.5">
+                            Updates: {imp.changedFields.join(', ')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-4 font-mono-numbers sm:text-right">
+                        <div>
+                          <div className="text-[10px] uppercase text-stone-400 font-sans font-bold">
+                            Unit Cost
+                          </div>
+                          <div className="font-bold text-stone-900">
+                            ${imp.currentProductionCost.toFixed(2)} → ${imp.nextProductionCost.toFixed(2)}{' '}
+                            <span
+                              className={
+                                isCostIncrease ? 'text-red-700' : 'text-emerald-700'
+                              }
+                            >
+                              ({isCostIncrease ? '+' : ''}
+                              ${imp.costDelta.toFixed(2)})
+                            </span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="text-[10px] uppercase text-stone-400 font-sans font-bold">
+                            Retail / Whsl Margin
+                          </div>
+                          <div className="text-[11px] font-semibold text-stone-700 flex items-center gap-1">
+                            {lowWholesaleMargin && (
+                              <TrendingDown className="w-3.5 h-3.5 text-red-600" />
+                            )}
+                            <span>
+                              {imp.nextRetailMarginPct.toFixed(1)}% /{' '}
+                              <span className={lowWholesaleMargin ? 'text-red-700 font-bold' : ''}>
+                                {imp.nextWholesaleMarginPct.toFixed(1)}%
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setPendingCogsSync(null)}
+                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl font-semibold cursor-pointer"
+                >
+                  Keep Existing Recipe Costs
+                </button>
+                <button
+                  type="button"
+                  onClick={applySelectedCogsSync}
+                  disabled={Object.values(selectedSyncIds).filter(Boolean).length === 0}
+                  className="px-5 py-2 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 disabled:opacity-50 text-white font-bold rounded-xl shadow-sm cursor-pointer"
+                >
+                  Update Selected COGS (
+                  {Object.values(selectedSyncIds).filter(Boolean).length})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cogsSyncToast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-stone-900 text-emerald-300 px-4 py-3 rounded-xl shadow-2xl border border-emerald-700/60 text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <span>{cogsSyncToast}</span>
+        </div>
+      )}
     </div>
   );
 };

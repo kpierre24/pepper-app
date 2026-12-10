@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Product, BottleSize, HeatLevel, CostBreakdown } from '../types';
-import { X, Package, AlertCircle } from 'lucide-react';
+import { X, Package, AlertCircle, RefreshCw } from 'lucide-react';
 import { LABEL_UNIT_COST } from '../data/labelAssets';
 import { ProductLabelThumb } from './ProductLabelThumb';
+import { getSupplyPackagingForProduct } from '../utils/supplyCogsSync';
 
 export const ProductModal: React.FC = () => {
   const {
+    supplies,
     isNewProductModalOpen,
     setIsNewProductModalOpen,
     editingProduct,
@@ -35,8 +37,10 @@ export const ProductModal: React.FC = () => {
   const [inventoryCount, setInventoryCount] = useState<number>(24);
   const [minStockAlert, setMinStockAlert] = useState<number>(12);
   const [formError, setFormError] = useState<string | null>(null);
+  const [supplySyncNote, setSupplySyncNote] = useState<string | null>(null);
 
   useEffect(() => {
+    setSupplySyncNote(null);
     if (editingProduct) {
       setName(editingProduct.name);
       setSku(editingProduct.sku);
@@ -92,7 +96,7 @@ export const ProductModal: React.FC = () => {
 
   const getSizeSkuTag = (size: BottleSize): string => {
     if (size.startsWith('500 ml')) return '500';
-    if (size.startsWith('250 ml')) return '250';
+    if (size.startsWith('200 ml')) return '200';
     if (size.startsWith('5 oz')) return '5OZ';
     if (size.startsWith('10 oz')) return '10OZ';
     if (size.startsWith('16 oz')) return '16OZ';
@@ -103,13 +107,13 @@ export const ProductModal: React.FC = () => {
   const handleBottleSizeChange = (nextSize: BottleSize) => {
     setBottleSize(nextSize);
     if (!editingProduct) {
-      if (/^RA-NEW-(125|250|500|5OZ|10OZ|16OZ|1GAL)$/.test(sku)) {
+      if (/^RA-NEW-(125|200|250|500|5OZ|10OZ|16OZ|1GAL)$/.test(sku)) {
         setSku(`RA-NEW-${getSizeSkuTag(nextSize)}`);
       }
       if (nextSize.startsWith('500 ml')) {
         setRetailPrice(45.00);
         setWholesalePrice(32.00);
-      } else if (nextSize.startsWith('250 ml')) {
+      } else if (nextSize.startsWith('200 ml')) {
         setRetailPrice(25.00);
         setWholesalePrice(18.00);
       } else if (nextSize.startsWith('125 ml')) {
@@ -119,8 +123,32 @@ export const ProductModal: React.FC = () => {
     }
   };
 
+  const handleSyncFromSupplies = () => {
+    const pkg = getSupplyPackagingForProduct(
+      {
+        bottleSize,
+        costBreakdown: {
+          peppers: peppersCost,
+          bottleAndCap: bottleCapCost,
+          label: labelCost,
+          vinegarAndSpices: vinegarSpicesCost,
+          laborAndOverhead: laborCost,
+        },
+      },
+      supplies
+    );
+    setBottleCapCost(pkg.bottleAndCap);
+    setLabelCost(pkg.label);
+    setSupplySyncNote(
+      pkg.details.length > 0
+        ? `Synced from Supplies: ${pkg.details.join(' · ')}`
+        : 'No matching bottle/label supplies found for this bottle size.'
+    );
+  };
+
   const handleClose = () => {
     setFormError(null);
+    setSupplySyncNote(null);
     setIsNewProductModalOpen(false);
     setEditingProduct(null);
   };
@@ -287,7 +315,7 @@ export const ProductModal: React.FC = () => {
                   className="w-full px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg font-medium"
                 >
                   <option value="125 ml (4.2 fl oz)">125 ml (4.2 fl oz) - Standard ($15)</option>
-                  <option value="250 ml (8.4 fl oz)">250 ml (8.4 fl oz) - Large ($25)</option>
+                  <option value="200 ml (6.8 fl oz)">200 ml (6.8 fl oz) - Large ($25)</option>
                   <option value="500 ml (16.9 fl oz)">500 ml (16.9 fl oz) - Family ($45)</option>
                   <option value="5 oz (148ml)">5 oz (148ml) Woozy</option>
                   <option value="10 oz (296ml)">10 oz (296ml)</option>
@@ -328,14 +356,30 @@ export const ProductModal: React.FC = () => {
 
           {/* Unit Cost Breakdown */}
           <div className="space-y-3 pt-3 border-t border-stone-200">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-bold uppercase tracking-wider text-stone-500 text-[11px]">
                 2. Unit Production Cost Breakdown (Per Bottle)
               </h4>
-              <span className="font-mono-numbers text-stone-900 font-bold bg-stone-100 px-2 py-0.5 rounded">
-                Total Cost: ${productionCost.toFixed(2)}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSyncFromSupplies}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-lg cursor-pointer transition"
+                  title="Pull empty bottle, cap/shrink seal, and label unit costs from Supplies"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Sync Packaging from Supplies</span>
+                </button>
+                <span className="font-mono-numbers text-stone-900 font-bold bg-stone-100 px-2 py-0.5 rounded">
+                  Total Cost: ${productionCost.toFixed(2)}
+                </span>
+              </div>
             </div>
+            {supplySyncNote && (
+              <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg">
+                {supplySyncNote}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div>

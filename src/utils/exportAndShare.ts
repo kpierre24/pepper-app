@@ -57,10 +57,18 @@ export function buildWhatsAppOrderMessage(order: Order): string {
           order.dueDate ? ` (Target Date: ${order.dueDate})` : ''
         }`;
 
-  const itemLines = order.items.map(
-    (item) =>
-      `• ${item.quantity}x ${item.productName} (${item.bottleSize}) — $${item.subtotal.toFixed(2)}`
-  );
+  const itemLines = order.items.map((item) => {
+    if (item.isBundle && item.bundleComponents && item.bundleComponents.length > 0) {
+      const compLots = item.bundleComponents
+        .filter((bc) => bc.batchCode)
+        .map((bc) => `${bc.productName.split(' ')[0]}:${bc.batchCode}`)
+        .join(', ');
+      const lotSuffix = compLots ? ` [Lots: ${compLots}]` : '';
+      return `• ${item.quantity}x ${item.productName} (${item.bottleSize})${lotSuffix} — $${item.subtotal.toFixed(2)}`;
+    }
+    const lotSuffix = item.batchCode ? ` [Lot: ${item.batchCode}]` : '';
+    return `• ${item.quantity}x ${item.productName} (${item.bottleSize})${lotSuffix} — $${item.subtotal.toFixed(2)}`;
+  });
 
   const lines = [
     `Renee's Artisanal Pepper Sauce Co.`,

@@ -2,7 +2,7 @@ export type HeatLevel = 1 | 2 | 3 | 4 | 5;
 
 export type BottleSize =
   | '125 ml (4.2 fl oz)'
-  | '250 ml (8.4 fl oz)'
+  | '200 ml (6.8 fl oz)'
   | '500 ml (16.9 fl oz)'
   | '5 oz (148ml)'
   | '10 oz (296ml)'
@@ -54,6 +54,7 @@ export interface BundleComponent {
   productId: string;
   productName: string;
   quantityPerBundle: number;
+  batchCode?: string;
 }
 
 export interface OrderItem {
@@ -67,6 +68,7 @@ export interface OrderItem {
   subtotal: number;
   subtotalCost: number;
   subtotalProfit: number;
+  batchCode?: string;
   isBundle?: boolean;
   bundleComponents?: BundleComponent[];
 }

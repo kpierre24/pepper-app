@@ -150,7 +150,7 @@ service cloud.firestore {
         && item.keys().hasOnly([
           'productId', 'productName', 'bottleSize', 'heatLevel', 'quantity',
           'unitPrice', 'unitProductionCost', 'subtotal', 'subtotalCost', 'subtotalProfit',
-          'isBundle', 'bundleComponents'
+          'batchCode', 'isBundle', 'bundleComponents'
         ])
         && item.productId is string && item.productId.size() >= 1 && item.productId.size() <= 128
         && item.productName is string && item.productName.size() >= 1 && item.productName.size() <= 140
@@ -162,6 +162,7 @@ service cloud.firestore {
         && item.subtotal is number && item.subtotal >= 0
         && item.subtotalCost is number && item.subtotalCost >= 0
         && item.subtotalProfit is number
+        && (!('batchCode' in item) || (item.batchCode is string && item.batchCode.size() <= 60))
         && (!('isBundle' in item) || item.isBundle is bool)
         && (!('bundleComponents' in item) || (
           item.bundleComponents is list
@@ -169,10 +170,11 @@ service cloud.firestore {
           && (item.bundleComponents.size() == 0 || (
             item.bundleComponents[0] is map
             && item.bundleComponents[0].keys().hasAll(['productId', 'productName', 'quantityPerBundle'])
-            && item.bundleComponents[0].keys().hasOnly(['productId', 'productName', 'quantityPerBundle'])
+            && item.bundleComponents[0].keys().hasOnly(['productId', 'productName', 'quantityPerBundle', 'batchCode'])
             && item.bundleComponents[0].productId is string && item.bundleComponents[0].productId.size() <= 128
             && item.bundleComponents[0].productName is string && item.bundleComponents[0].productName.size() <= 120
             && item.bundleComponents[0].quantityPerBundle is number && item.bundleComponents[0].quantityPerBundle >= 1
+            && (!('batchCode' in item.bundleComponents[0]) || (item.bundleComponents[0].batchCode is string && item.bundleComponents[0].batchCode.size() <= 60))
           ))
         ));
     }

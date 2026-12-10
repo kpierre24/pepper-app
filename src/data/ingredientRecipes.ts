@@ -51,6 +51,7 @@ export function generateShoppingList(
 
   const getVolumeMultiplier = (size: string): number => {
     if (size.includes('500 ml')) return 4.0;
+    if (size.includes('200 ml')) return 1.6;
     if (size.includes('250 ml')) return 2.0;
     if (size.includes('148ml')) return 1.18;
     if (size.includes('296ml')) return 2.37;

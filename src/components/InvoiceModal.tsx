@@ -7,9 +7,10 @@ import { PrintableBottleLabel, LabelCodeDisplay } from './PrintableBottleLabel';
 import { getProductLabelMeta, formatBottleSizeDisplay } from '../data/labelAssets';
 import { addOneYearIso } from '../utils/labelCodes';
 import { buildWhatsAppOrderMessage } from '../utils/exportAndShare';
+import { suggestFifoBatchForProduct, getOrderDistinctLots } from '../utils/batchTraceability';
 
 export const InvoiceModal: React.FC = () => {
-  const { viewingInvoiceOrder, setViewingInvoiceOrder, deleteOrder, batches, products } = useApp();
+  const { viewingInvoiceOrder, setViewingInvoiceOrder, deleteOrder, batches, products, orders } = useApp();
   const [isDeleting, setIsDeleting] = useState(false);
   const [printMode, setPrintMode] = useState<'slip' | 'labels'>('slip');
   const [labelCodeMode, setLabelCodeMode] = useState<LabelCodeDisplay>('both');
@@ -42,35 +43,82 @@ export const InvoiceModal: React.FC = () => {
     const fallbackMfg = (viewingInvoiceOrder.createdAt || '').slice(0, 10) || new Date().toISOString().split('T')[0];
 
     viewingInvoiceOrder.items.forEach((item, idx) => {
-      const expanded = expandOrderItemBottles(item);
-      expanded.forEach((sub, subIdx) => {
-        const prod = products.find((p) => p.id === sub.productId);
-        const prodBatch =
-          (viewingInvoiceOrder.batchCode &&
-            batches.find((b) => b.batchCode === viewingInvoiceOrder.batchCode)) ||
-          batches.find((b) => b.productId === sub.productId);
+      if (item.isBundle && item.bundleComponents && item.bundleComponents.length > 0) {
+        item.bundleComponents.forEach((bc, subIdx) => {
+          const prod = products.find((p) => p.id === bc.productId);
+          const itemLot =
+            bc.batchCode?.trim() ||
+            item.batchCode?.trim() ||
+            viewingInvoiceOrder.batchCode?.trim();
+          const fifo = !itemLot
+            ? suggestFifoBatchForProduct(bc.productId, batches, orders, {
+                excludeOrderId: viewingInvoiceOrder.id,
+              })
+            : null;
+          const resolvedLot = itemLot || fifo?.batch.batchCode || 'SMALL-BATCH';
+          const prodBatch =
+            batches.find((b) => b.batchCode === resolvedLot && b.productId === bc.productId) ||
+            batches.find((b) => b.batchCode === resolvedLot) ||
+            fifo?.batch ||
+            batches.find((b) => b.productId === bc.productId);
 
-        const resolvedMfg = overrideMfgDate || prodBatch?.cookedDate || fallbackMfg;
-        const resolvedBestBy =
-          overrideBestByDate || prodBatch?.bestByDate || addOneYearIso(resolvedMfg);
+          const resolvedMfg = overrideMfgDate || prodBatch?.cookedDate || fallbackMfg;
+          const resolvedBestBy =
+            overrideBestByDate || prodBatch?.bestByDate || addOneYearIso(resolvedMfg);
 
-        cards.push({
-          key: `${idx}-${subIdx}-${sub.productId}`,
-          productId: prod?.id || sub.productId,
-          sku: prod?.sku || sub.productId.toUpperCase(),
-          productName: sub.productName,
-          bottleSize: prod?.bottleSize || item.bottleSize,
-          heatLevel: prod?.heatLevel || item.heatLevel,
-          quantity: sub.quantity,
-          retailPrice: prod?.retailPrice || item.unitPrice,
-          batchCode: viewingInvoiceOrder.batchCode || prodBatch?.batchCode || 'SMALL-BATCH',
-          mfgDate: resolvedMfg,
-          bestBy: resolvedBestBy,
+          cards.push({
+            key: `${idx}-${subIdx}-${bc.productId}`,
+            productId: prod?.id || bc.productId,
+            sku: prod?.sku || bc.productId.toUpperCase(),
+            productName: bc.productName,
+            bottleSize: prod?.bottleSize || item.bottleSize,
+            heatLevel: prod?.heatLevel || item.heatLevel,
+            quantity: item.quantity * bc.quantityPerBundle,
+            retailPrice: prod?.retailPrice || item.unitPrice,
+            batchCode: resolvedLot,
+            mfgDate: resolvedMfg,
+            bestBy: resolvedBestBy,
+          });
         });
-      });
+      } else {
+        const expanded = expandOrderItemBottles(item);
+        expanded.forEach((sub, subIdx) => {
+          const prod = products.find((p) => p.id === sub.productId);
+          const itemLot = item.batchCode?.trim() || viewingInvoiceOrder.batchCode?.trim();
+          const fifo = !itemLot
+            ? suggestFifoBatchForProduct(sub.productId, batches, orders, {
+                excludeOrderId: viewingInvoiceOrder.id,
+              })
+            : null;
+          const resolvedLot = itemLot || fifo?.batch.batchCode || 'SMALL-BATCH';
+          const prodBatch =
+            batches.find((b) => b.batchCode === resolvedLot && b.productId === sub.productId) ||
+            batches.find((b) => b.batchCode === resolvedLot) ||
+            fifo?.batch ||
+            batches.find((b) => b.productId === sub.productId);
+
+          const resolvedMfg = overrideMfgDate || prodBatch?.cookedDate || fallbackMfg;
+          const resolvedBestBy =
+            overrideBestByDate || prodBatch?.bestByDate || addOneYearIso(resolvedMfg);
+
+          cards.push({
+            key: `${idx}-${subIdx}-${sub.productId}`,
+            productId: prod?.id || sub.productId,
+            sku: prod?.sku || sub.productId.toUpperCase(),
+            productName: sub.productName,
+            bottleSize: prod?.bottleSize || item.bottleSize,
+            heatLevel: prod?.heatLevel || item.heatLevel,
+            quantity: sub.quantity,
+            retailPrice: prod?.retailPrice || item.unitPrice,
+            batchCode: resolvedLot,
+            mfgDate: resolvedMfg,
+            bestBy: resolvedBestBy,
+          });
+        });
+      }
     });
     return cards;
-  }, [viewingInvoiceOrder, products, batches, overrideMfgDate, overrideBestByDate]);
+  }, [viewingInvoiceOrder, products, batches, orders, overrideMfgDate, overrideBestByDate]);
 
   if (!viewingInvoiceOrder) return null;
 
@@ -298,13 +346,26 @@ export const InvoiceModal: React.FC = () => {
                             />
                             <div>
                               <div>{item.productName}</div>
-                              {item.isBundle && item.bundleComponents && item.bundleComponents.length > 0 && (
-                                <div className="text-[10px] font-normal text-amber-900 mt-0.5">
-                                  Pack per set:{' '}
-                                  {item.bundleComponents
-                                    .map((bc) => `${bc.quantityPerBundle * item.quantity}x ${bc.productName}`)
-                                    .join(' • ')}
+                              {item.isBundle && item.bundleComponents && item.bundleComponents.length > 0 ? (
+                                <div className="text-[10px] font-normal text-amber-900 mt-0.5 space-y-0.5">
+                                  <div>
+                                    Pack per set:{' '}
+                                    {item.bundleComponents
+                                      .map(
+                                        (bc) =>
+                                          `${bc.quantityPerBundle * item.quantity}x ${bc.productName}${
+                                            bc.batchCode ? ` [Lot ${bc.batchCode}]` : ''
+                                          }`
+                                      )
+                                      .join(' • ')}
+                                  </div>
                                 </div>
+                              ) : (
+                                item.batchCode && (
+                                  <div className="text-[10px] font-mono-numbers font-normal text-amber-900 mt-0.5">
+                                    Batch Lot: {item.batchCode}
+                                  </div>
+                                )
                               )}
                             </div>
                           </div>
@@ -390,7 +451,7 @@ export const InvoiceModal: React.FC = () => {
                   </p>
                 </div>
                 <span className="font-mono-numbers text-xs font-bold text-amber-900">
-                  {order.batchCode || 'Small Batch'}
+                  {getOrderDistinctLots(order).join(', ') || 'Small Batch'}
                 </span>
               </div>
 

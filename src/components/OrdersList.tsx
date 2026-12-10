@@ -21,6 +21,7 @@ import { ConfirmationModal } from './ConfirmationModal';
 import { ProductLabelThumb } from './ProductLabelThumb';
 import { LABEL_UNIT_COST, formatBottleSizeDisplay } from '../data/labelAssets';
 import { downloadCSV, buildWhatsAppOrderMessage } from '../utils/exportAndShare';
+import { getOrderDistinctLots } from '../utils/batchTraceability';
 import { MonthlyPeriodBar } from './MonthlyPeriodBar';
 import { formatMonthShort } from '../utils/accountingPeriod';
 
@@ -102,7 +103,13 @@ export const OrdersList: React.FC = () => {
         const matchesCustomer = ord.customerName.toLowerCase().includes(query);
         const matchesItems = ord.items.some((i) => i.productName.toLowerCase().includes(query));
         const matchesCity = ord.deliveryAddress.toLowerCase().includes(query);
-        const matchesLot = (ord.batchCode || '').toLowerCase().includes(query);
+        const matchesLot =
+          (ord.batchCode || '').toLowerCase().includes(query) ||
+          ord.items.some(
+            (i) =>
+              (i.batchCode || '').toLowerCase().includes(query) ||
+              Boolean(i.bundleComponents?.some((bc) => (bc.batchCode || '').toLowerCase().includes(query)))
+          );
         const matchesTags = (ord.tags || []).some((t) => t.toLowerCase().includes(query));
         return matchesNumber || matchesCustomer || matchesItems || matchesCity || matchesLot || matchesTags;
       }
@@ -187,7 +194,7 @@ export const OrdersList: React.FC = () => {
       o.status,
       o.paymentStatus,
       o.paidAt ? o.paidAt.slice(0, 10) : '',
-      o.batchCode || '',
+      getOrderDistinctLots(o).join(' | '),
       getOrderBottleCount(o),
       o.items.map((i) => `${i.quantity}x ${i.productName} (${i.bottleSize})`).join('; '),
       o.subtotal.toFixed(2),
@@ -512,11 +519,18 @@ export const OrdersList: React.FC = () => {
                     >
                       {isPaid ? 'Paid' : ord.paymentStatus === 'cod' ? 'Cash on Delivery' : 'Unpaid'}
                     </span>
-                    {ord.batchCode && (
-                      <span className="font-mono-numbers text-[11px] font-semibold text-amber-900 bg-stone-100 border border-stone-200 px-2 py-0.5 rounded-md">
-                        Lot {ord.batchCode}
-                      </span>
-                    )}
+                    {(() => {
+                      const lots = getOrderDistinctLots(ord);
+                      if (lots.length === 0) return null;
+                      return lots.map((lot) => (
+                        <span
+                          key={lot}
+                          className="font-mono-numbers text-[11px] font-semibold text-amber-900 bg-stone-100 border border-stone-200 px-2 py-0.5 rounded-md"
+                        >
+                          Lot {lot}
+                        </span>
+                      ));
+                    })()}
                     {ord.inventoryDeducted && (
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
                         Stock Deducted
@@ -646,6 +660,23 @@ export const OrdersList: React.FC = () => {
                               <span className="text-[10px] text-stone-500 block">
                                 {formatBottleSizeDisplay(item.bottleSize)}
                               </span>
+                              {item.isBundle && item.bundleComponents ? (
+                                item.bundleComponents.some((bc) => bc.batchCode) && (
+                                  <span className="text-[10px] font-mono-numbers text-amber-900 block truncate">
+                                    Lots:{' '}
+                                    {item.bundleComponents
+                                      .filter((bc) => bc.batchCode)
+                                      .map((bc) => `${bc.productName.split(' ')[0]}:${bc.batchCode}`)
+                                      .join(' · ')}
+                                  </span>
+                                )
+                              ) : (
+                                item.batchCode && (
+                                  <span className="text-[10px] font-mono-numbers text-amber-900 block">
+                                    Lot: {item.batchCode}
+                                  </span>
+                                )
+                              )}
                             </div>
                           </div>
                           <div className="text-right flex-shrink-0 font-mono-numbers">

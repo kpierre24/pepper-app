@@ -647,7 +647,7 @@ export const ProjectedCashFlowView: React.FC = () => {
       utilities: `Kitchen cooking gas, electricity, and cold storage seeded from logged expenses (${fmtMoneyExact(
         effectiveUtilities
       )}/mo).`,
-      operatingSupplies: `Fresh Scotch Bonnets, ginger, pineapple, coconut cream, vinegar, spices, 125 ml, 250 ml & 500 ml glass bottles, caps, and labels estimated at ${config.cogsSuppliesRatioPct}% of monthly sales receipts.`,
+      operatingSupplies: `Fresh Scotch Bonnets, ginger, pineapple, coconut cream, vinegar, spices, 125 ml, 200 ml & 500 ml glass bottles, caps, and labels estimated at ${config.cogsSuppliesRatioPct}% of monthly sales receipts.`,
       officeSupplies: `Shipping boxes, thermal packing slips, ink, and POS/receipt supplies at ${fmtMoneyExact(
         config.monthlyOfficeSupplies
       )}/mo.`,
