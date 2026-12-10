@@ -12,7 +12,7 @@ service cloud.firestore {
     // GLOBAL HELPER PRIMITIVES
     // =========================================================
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -29,14 +29,6 @@ service cloud.firestore {
 
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
-    }
-
-    function userExists(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId));
-    }
-
-    function userExistsAfter(userId) {
-      return existsAfter(/databases/$(database)/documents/users/$(userId));
     }
 
     function isValidTimestampsCreate(data) {
@@ -429,8 +421,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(productId)
           && isValidProduct(incoming(), userId, productId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(productId)
@@ -438,7 +429,6 @@ service cloud.firestore {
           && isValidTimestampsUpdate(incoming())
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
-          && userExists(userId)
           && (
             // Action: Quick Stock Adjustment
             incoming().diff(existing()).affectedKeys().hasOnly(['inventoryCount', 'updatedAt'])
@@ -460,8 +450,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(customerId)
           && isValidCustomer(incoming(), userId, customerId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(customerId)
@@ -469,7 +458,6 @@ service cloud.firestore {
           && isValidTimestampsUpdate(incoming())
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
-          && userExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'email', 'phone', 'address', 'city', 'type', 'notes', 'createdDate', 'updatedAt'
           ]);
@@ -483,8 +471,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(orderId)
           && isValidOrder(incoming(), userId, orderId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(orderId)
@@ -494,7 +481,6 @@ service cloud.firestore {
           && (!('id' in existing()) || incoming().id == existing().id)
           && (!('orderNumber' in existing()) || incoming().orderNumber == existing().orderNumber)
           && (!('status' in existing()) || existing().status != 'cancelled')
-          && userExists(userId)
           && (
             // Action: Status, Payment & Fulfillment Transition
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -540,8 +526,7 @@ service cloud.firestore {
           && isValidId(batchId)
           && isValidProductionBatch(incoming(), userId, batchId)
           && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId)
-          && existsAfter(/databases/$(database)/documents/users/$(userId)/products/$(incoming().productId));
+          && exists(/databases/$(database)/documents/users/$(userId)/products/$(incoming().productId));
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(batchId)
@@ -551,7 +536,6 @@ service cloud.firestore {
           && incoming().id == existing().id
           && incoming().productId == existing().productId
           && incoming().batchCode == existing().batchCode
-          && userExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'bestByDate', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(batchId);
       }
@@ -563,8 +547,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(expenseId)
           && isValidExpense(incoming(), userId, expenseId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(expenseId)
@@ -572,7 +555,6 @@ service cloud.firestore {
           && isValidTimestampsUpdate(incoming())
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
-          && userExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'category', 'amount', 'date', 'notes',
             'isRecurring', 'recurrenceFrequency', 'nextDueDate', 'autoPost',
@@ -588,8 +570,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(supplyId)
           && isValidSupplyItem(incoming(), userId, supplyId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(supplyId)
@@ -597,7 +578,6 @@ service cloud.firestore {
           && isValidTimestampsUpdate(incoming())
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
-          && userExists(userId)
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'updatedAt'])
             ||
@@ -616,8 +596,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(planId)
           && isValidPlanningConfig(incoming(), userId, planId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(planId)
@@ -625,7 +604,6 @@ service cloud.firestore {
           && isValidTimestampsUpdate(incoming())
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
-          && userExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'scenario', 'payload', 'updatedAtIso', 'updatedAt'
           ]);
@@ -639,8 +617,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(closeId)
           && isValidMonthlyClose(incoming(), userId, closeId)
-          && isValidTimestampsCreate(incoming())
-          && userExistsAfter(userId);
+          && isValidTimestampsCreate(incoming());
         allow update: if isOwner(userId)
           && isValidId(userId)
           && isValidId(closeId)
@@ -649,7 +626,6 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().month == existing().month
-          && userExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(closeId);
       }

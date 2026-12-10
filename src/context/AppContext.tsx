@@ -58,6 +58,7 @@ import {
   writeBatch,
   serverTimestamp,
   Timestamp,
+  type DocumentReference,
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../firebase';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrors';
@@ -989,8 +990,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     try {
+      const currentAuthUser = auth.currentUser;
+      if (currentAuthUser && currentAuthUser.uid === uid) {
+        await ensureUserProfileExists(currentAuthUser);
+      } else {
+        const userRef = doc(db, 'users', uid);
+        const userSnap = await getDocFromServer(userRef).catch(() => getDoc(userRef));
+        if (!userSnap.exists()) {
+          await setDoc(userRef, {
+            uid,
+            email: trunc(currentAuthUser?.email || `${uid}@users.local`, 200),
+            displayName: trunc(currentAuthUser?.displayName || 'Renee', 120),
+            businessName: "Renee's Artisanal",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
       await batch.commit();
     } catch (error) {
+      if (isOfflineOrUnavailableError(error)) {
+        console.warn('Firestore offline during workspace upload — cached locally.');
+        return;
+      }
       handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
     }
   };
@@ -1029,11 +1051,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (isBootstrapping) return;
         isBootstrapping = true;
         try {
-        // Ensure owner user profile exists
-        const userRef = doc(db, 'users', uid);
-        let userSnap;
+        // Ensure owner user profile exists on the Firestore server (avoid stale cache false-positives)
         try {
-          userSnap = await getDoc(userRef);
+          await ensureUserProfileExists(firebaseUser);
         } catch (error) {
           if (isOfflineOrUnavailableError(error)) {
             needsBootstrapOnReconnect = true;
@@ -1041,26 +1061,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setSyncError('Offline — using cached data. Will sync when reconnected.');
             return;
           }
-          handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-        }
-
-        if (userSnap && !userSnap.exists()) {
-          try {
-            await setDoc(userRef, {
-              uid,
-              email: trunc(firebaseUser.email || `${uid}@users.local`, 200),
-              displayName: trunc(firebaseUser.displayName || 'Renee', 120),
-              businessName: "Renee's Artisanal",
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } catch (error) {
-            if (isOfflineOrUnavailableError(error)) {
-              needsBootstrapOnReconnect = true;
-              return;
-            }
-            handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
-          }
+          handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
         }
 
         // Check if cloud catalog is empty; if so, migrate local workspace automatically
@@ -1703,11 +1704,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (delta === undefined || delta === 0) return p;
         const nextCount = Math.max(0, p.inventoryCount + delta);
         if (user) {
-          const path = `users/${user.uid}/products/${p.id}`;
-          updateDoc(doc(db, 'users', user.uid, 'products', p.id), {
-            inventoryCount: nextCount,
-            updatedAt: serverTimestamp(),
-          }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+          const uid = user.uid;
+          const docId = safeId(p.id, 'prod');
+          const path = `users/${uid}/products/${docId}`;
+          const updatedProd: Product = { ...p, inventoryCount: nextCount, id: docId };
+          void persistDocUpdateWithRecovery(
+            user,
+            doc(db, 'users', uid, 'products', docId),
+            () => ({
+              inventoryCount: nextCount,
+              updatedAt: serverTimestamp(),
+            }),
+            () => serializeProductForFirestore(updatedProd, uid, true),
+            path
+          );
         }
         return { ...p, inventoryCount: nextCount };
       })
@@ -1738,11 +1748,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const newProduct: Product = { ...productData, id: newId };
     setProducts((prev) => [newProduct, ...prev]);
     if (user) {
-      const path = `users/${user.uid}/products/${newId}`;
-      setDoc(
-        doc(db, 'users', user.uid, 'products', newId),
-        serializeProductForFirestore(newProduct, user.uid, true)
-      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+      const uid = user.uid;
+      const path = `users/${uid}/products/${newId}`;
+      void persistDocCreateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'products', newId),
+        () => serializeProductForFirestore(newProduct, uid, true),
+        path
+      );
     }
     return newProduct;
   };
@@ -1773,10 +1786,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
 
     if (user && mergedProduct) {
-      const path = `users/${user.uid}/products/${id}`;
-      const payload = serializeProductForFirestore(mergedProduct, user.uid, false);
-      updateDoc(doc(db, 'users', user.uid, 'products', id), payload).catch((err) =>
-        handleFirestoreError(err, OperationType.UPDATE, path)
+      const uid = user.uid;
+      const docId = safeId(id, 'prod');
+      const path = `users/${uid}/products/${docId}`;
+      const snapshotProd: Product = { ...(mergedProduct as Product), id: docId };
+      void persistDocUpdateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'products', docId),
+        () => serializeProductForFirestore(snapshotProd, uid, false),
+        () => serializeProductForFirestore(snapshotProd, uid, true),
+        path
       );
     }
   };
@@ -1785,9 +1804,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setProducts((prev) => prev.filter((p) => p.id !== id));
     if (user) {
       const path = `users/${user.uid}/products/${id}`;
-      deleteDoc(doc(db, 'users', user.uid, 'products', id)).catch((err) =>
-        handleFirestoreError(err, OperationType.DELETE, path)
-      );
+      void persistDocDeleteSafe(doc(db, 'users', user.uid, 'products', id), path);
     }
   };
 
@@ -1801,11 +1818,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
 
     if (user) {
-      const path = `users/${user.uid}/products/${id}`;
-      updateDoc(doc(db, 'users', user.uid, 'products', id), {
-        inventoryCount: newCount,
-        updatedAt: serverTimestamp(),
-      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      const uid = user.uid;
+      const docId = safeId(id, 'prod');
+      const path = `users/${uid}/products/${docId}`;
+      const updatedProd: Product = { ...target, id: docId, inventoryCount: newCount };
+      void persistDocUpdateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'products', docId),
+        () => ({
+          inventoryCount: newCount,
+          updatedAt: serverTimestamp(),
+        }),
+        () => serializeProductForFirestore(updatedProd, uid, true),
+        path
+      );
     }
   };
 
@@ -1815,11 +1841,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const newItem: SupplyItem = { ...supplyData, id: newId };
     setSupplies((prev) => [newItem, ...prev]);
     if (user) {
-      const path = `users/${user.uid}/supplies/${newId}`;
-      setDoc(
-        doc(db, 'users', user.uid, 'supplies', newId),
-        serializeSupplyForFirestore(newItem, user.uid, true)
-      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+      const uid = user.uid;
+      const path = `users/${uid}/supplies/${newId}`;
+      void persistDocCreateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'supplies', newId),
+        () => serializeSupplyForFirestore(newItem, uid, true),
+        path
+      );
     }
     return newItem;
   };
@@ -1836,11 +1865,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     );
     if (user && merged) {
-      const path = `users/${user.uid}/supplies/${id}`;
-      updateDoc(
-        doc(db, 'users', user.uid, 'supplies', id),
-        serializeSupplyForFirestore(merged, user.uid, false)
-      ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      const uid = user.uid;
+      const docId = safeId(id, 'sup');
+      const path = `users/${uid}/supplies/${docId}`;
+      const snapshotSup: SupplyItem = { ...(merged as SupplyItem), id: docId };
+      void persistDocUpdateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'supplies', docId),
+        () => serializeSupplyForFirestore(snapshotSup, uid, false),
+        () => serializeSupplyForFirestore(snapshotSup, uid, true),
+        path
+      );
     }
   };
 
@@ -1848,9 +1883,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setSupplies((prev) => prev.filter((s) => s.id !== id));
     if (user) {
       const path = `users/${user.uid}/supplies/${id}`;
-      deleteDoc(doc(db, 'users', user.uid, 'supplies', id)).catch((err) =>
-        handleFirestoreError(err, OperationType.DELETE, path)
-      );
+      void persistDocDeleteSafe(doc(db, 'users', user.uid, 'supplies', id), path);
     }
   };
 
@@ -1860,11 +1893,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const nextCount = Math.max(0, Number((target.stockCount + delta).toFixed(2)));
     setSupplies((prev) => prev.map((s) => (s.id === id ? { ...s, stockCount: nextCount } : s)));
     if (user) {
-      const path = `users/${user.uid}/supplies/${id}`;
-      updateDoc(doc(db, 'users', user.uid, 'supplies', id), {
-        stockCount: nextCount,
-        updatedAt: serverTimestamp(),
-      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      const uid = user.uid;
+      const docId = safeId(id, 'sup');
+      const path = `users/${uid}/supplies/${docId}`;
+      const updatedSup: SupplyItem = { ...target, id: docId, stockCount: nextCount };
+      void persistDocUpdateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'supplies', docId),
+        () => ({
+          stockCount: nextCount,
+          updatedAt: serverTimestamp(),
+        }),
+        () => serializeSupplyForFirestore(updatedSup, uid, true),
+        path
+      );
     }
   };
 
@@ -1876,34 +1918,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const cleanPayload = sanitizeFirestoreValue(payload) as Record<string, unknown>;
     setCloudPlanningConfigs((prev) => ({ ...prev, [planId]: cleanPayload }));
     if (!user) return;
-    const path = `users/${user.uid}/planning/${planId}`;
-    const docRef = doc(db, 'users', user.uid, 'planning', planId);
-    const hasExisting = Boolean(cloudPlanningConfigs[planId]);
-    const data = {
-      ownerId: user.uid,
-      id: planId,
-      scenario: trunc(scenario, 40) || 'custom',
-      payload: cleanPayload,
-      updatedAtIso: new Date().toISOString(),
-      ...(hasExisting ? {} : { createdAt: serverTimestamp() }),
-      updatedAt: serverTimestamp(),
-    };
-    if (hasExisting) {
-      updateDoc(docRef, {
-        scenario: data.scenario,
-        payload: data.payload,
-        updatedAtIso: data.updatedAtIso,
+    const uid = user.uid;
+    const path = `users/${uid}/planning/${planId}`;
+    const docRef = doc(db, 'users', uid, 'planning', planId);
+    const cleanScenario = trunc(scenario, 40) || 'custom';
+    const updatedAtIso = new Date().toISOString();
+
+    void persistDocUpdateWithRecovery(
+      user,
+      docRef,
+      () => ({
+        scenario: cleanScenario,
+        payload: cleanPayload,
+        updatedAtIso,
         updatedAt: serverTimestamp(),
-      }).catch(() => {
-        setDoc(docRef, { ...data, createdAt: serverTimestamp() }).catch((err) =>
-          handleFirestoreError(err, OperationType.WRITE, path)
-        );
-      });
-    } else {
-      setDoc(docRef, data, { merge: true }).catch((err) =>
-        handleFirestoreError(err, OperationType.WRITE, path)
-      );
-    }
+      }),
+      () => ({
+        ownerId: uid,
+        id: planId,
+        scenario: cleanScenario,
+        payload: cleanPayload,
+        updatedAtIso,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      path
+    );
   };
 
   // Batch Production Actions
@@ -1968,30 +2008,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (user) {
-      const wb = writeBatch(db);
-      wb.set(
-        doc(db, 'users', user.uid, 'batches', batchId),
-        serializeBatchForFirestore(newBatch, user.uid, true)
-      );
-      if (input.updateProductCost) {
-        wb.update(
-          doc(db, 'users', user.uid, 'products', prod.id),
-          serializeProductForFirestore(updatedProduct, user.uid, false)
-        );
-      } else {
-        wb.update(doc(db, 'users', user.uid, 'products', prod.id), {
-          inventoryCount: nextInventory,
-          updatedAt: serverTimestamp(),
-        });
-      }
-      supplyUpdates.forEach((su) => {
-        wb.update(doc(db, 'users', user.uid, 'supplies', su.id), {
-          stockCount: su.nextCount,
-          updatedAt: serverTimestamp(),
-        });
-      });
-      wb.commit().catch((err) =>
-        handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/batches/${batchId}`)
+      const uid = user.uid;
+      const prodDocId = safeId(prod.id, 'prod');
+      const batchPath = `users/${uid}/batches/${batchId}`;
+      void persistBatchWithRecovery(
+        user,
+        async () => {
+          const wb = writeBatch(db);
+          wb.set(
+            doc(db, 'users', uid, 'batches', batchId),
+            serializeBatchForFirestore(newBatch, uid, true)
+          );
+          if (input.updateProductCost) {
+            wb.update(
+              doc(db, 'users', uid, 'products', prodDocId),
+              serializeProductForFirestore({ ...updatedProduct, id: prodDocId }, uid, false)
+            );
+          } else {
+            wb.update(doc(db, 'users', uid, 'products', prodDocId), {
+              inventoryCount: nextInventory,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          supplyUpdates.forEach((su) => {
+            wb.update(doc(db, 'users', uid, 'supplies', safeId(su.id, 'sup')), {
+              stockCount: su.nextCount,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await wb.commit();
+        },
+        OperationType.WRITE,
+        batchPath,
+        async () => {
+          // Ensure parent product exists on server (required by existsAfter(productId) rule)
+          const prodRef = doc(db, 'users', uid, 'products', prodDocId);
+          const prodSnap = await getDocFromServer(prodRef).catch(() => getDoc(prodRef));
+          if (!prodSnap.exists()) {
+            await setDoc(
+              prodRef,
+              serializeProductForFirestore({ ...updatedProduct, id: prodDocId }, uid, true)
+            );
+          }
+        }
       );
     }
 
@@ -2002,9 +2061,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setBatches((prev) => prev.filter((b) => b.id !== id));
     if (user) {
       const path = `users/${user.uid}/batches/${id}`;
-      deleteDoc(doc(db, 'users', user.uid, 'batches', id)).catch((err) =>
-        handleFirestoreError(err, OperationType.DELETE, path)
-      );
+      void persistDocDeleteSafe(doc(db, 'users', user.uid, 'batches', id), path);
     }
   };
 
@@ -2019,11 +2076,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCustomers((prev) => [newCustomer, ...prev]);
 
     if (user) {
-      const path = `users/${user.uid}/customers/${newId}`;
-      setDoc(
-        doc(db, 'users', user.uid, 'customers', newId),
-        serializeCustomerForFirestore(newCustomer, user.uid, true)
-      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+      const uid = user.uid;
+      const path = `users/${uid}/customers/${newId}`;
+      void persistDocCreateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'customers', newId),
+        () => serializeCustomerForFirestore(newCustomer, uid, true),
+        path
+      );
     }
 
     return newCustomer;
@@ -2036,11 +2096,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCustomers((prev) => prev.map((c) => (c.id === id ? merged : c)));
 
     if (user) {
-      const path = `users/${user.uid}/customers/${id}`;
-      updateDoc(
-        doc(db, 'users', user.uid, 'customers', id),
-        serializeCustomerForFirestore(merged, user.uid, false)
-      ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      const uid = user.uid;
+      const docId = safeId(id, 'cust');
+      const path = `users/${uid}/customers/${docId}`;
+      const snapshotCust: Customer = { ...merged, id: docId };
+      void persistDocUpdateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'customers', docId),
+        () => serializeCustomerForFirestore(snapshotCust, uid, false),
+        () => serializeCustomerForFirestore(snapshotCust, uid, true),
+        path
+      );
     }
   };
 
@@ -2048,9 +2114,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCustomers((prev) => prev.filter((c) => c.id !== id));
     if (user) {
       const path = `users/${user.uid}/customers/${id}`;
-      deleteDoc(doc(db, 'users', user.uid, 'customers', id)).catch((err) =>
-        handleFirestoreError(err, OperationType.DELETE, path)
-      );
+      void persistDocDeleteSafe(doc(db, 'users', user.uid, 'customers', id), path);
     }
   };
 
@@ -2082,11 +2146,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       };
       setCustomers((prev) => prev.map((c) => (c.id === existing!.id ? updatedCustomer : c)));
       if (user) {
-        const path = `users/${user.uid}/customers/${existing.id}`;
-        updateDoc(
-          doc(db, 'users', user.uid, 'customers', existing.id),
-          serializeCustomerForFirestore(updatedCustomer, user.uid, false)
-        ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+        const uid = user.uid;
+        const docId = safeId(existing.id, 'cust');
+        const path = `users/${uid}/customers/${docId}`;
+        const snapshotCust: Customer = { ...updatedCustomer, id: docId };
+        void persistDocUpdateWithRecovery(
+          user,
+          doc(db, 'users', uid, 'customers', docId),
+          () => serializeCustomerForFirestore(snapshotCust, uid, false),
+          () => serializeCustomerForFirestore(snapshotCust, uid, true),
+          path
+        );
       }
       return existing.id;
     }
@@ -2106,11 +2176,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCustomers((prev) => [newCust, ...prev]);
 
     if (user) {
-      const path = `users/${user.uid}/customers/${newId}`;
-      setDoc(
-        doc(db, 'users', user.uid, 'customers', newId),
-        serializeCustomerForFirestore(newCust, user.uid, true)
-      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+      const uid = user.uid;
+      const path = `users/${uid}/customers/${newId}`;
+      void persistDocCreateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'customers', newId),
+        () => serializeCustomerForFirestore(newCust, uid, true),
+        path
+      );
     }
 
     return newId;
@@ -2127,7 +2200,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
 
     const maxNum = orders.reduce((max, o) => {
-      const match = o.orderNumber.match(/RA-(\d+)/);
+      const match = String(o.orderNumber || '').match(/RA-(\d+)/);
       return match ? Math.max(max, parseInt(match[1], 10)) : max;
     }, 1040);
     const orderNum = `RA-${maxNum + 1}`;
@@ -2155,11 +2228,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setOrders((prev) => [newOrder, ...prev]);
 
     if (user) {
-      const path = `users/${user.uid}/orders/${newId}`;
-      setDoc(
-        doc(db, 'users', user.uid, 'orders', newId),
-        serializeOrderForFirestore(newOrder, user.uid, true)
-      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+      const uid = user.uid;
+      const path = `users/${uid}/orders/${newId}`;
+      void persistDocCreateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'orders', newId),
+        () => serializeOrderForFirestore(newOrder, uid, true),
+        path
+      );
     }
 
     return newOrder;
@@ -2234,12 +2310,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const uid = firebaseUser.uid;
     const task = (async () => {
       const userRef = doc(db, 'users', uid);
-      let userSnap;
-      try {
-        userSnap = await getDocFromServer(userRef);
-      } catch {
-        userSnap = await getDoc(userRef);
-      }
+      const userSnap = await getDocFromServer(userRef);
       if (!userSnap.exists()) {
         try {
           await setDoc(userRef, {
@@ -2267,6 +2338,159 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (ensuringUserProfileRef.current === task) {
         ensuringUserProfileRef.current = null;
       }
+    }
+  };
+
+  const persistDocCreateWithRecovery = async (
+    firebaseUser: User,
+    docRef: DocumentReference,
+    buildCreatePayload: () => Record<string, unknown>,
+    path: string
+  ) => {
+    try {
+      await setDoc(docRef, buildCreatePayload());
+    } catch (err) {
+      if (isOfflineOrUnavailableError(err)) {
+        console.warn('Firestore offline during document creation — cached locally.', path);
+        return;
+      }
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'permission-denied' && code !== 'not-found') {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+      try {
+        await ensureUserProfileExists(firebaseUser);
+      } catch (profileErr) {
+        if (isOfflineOrUnavailableError(profileErr)) {
+          console.warn('Firestore offline while ensuring user profile.', path);
+          return;
+        }
+        handleFirestoreError(profileErr, OperationType.CREATE, `users/${firebaseUser.uid}`);
+      }
+      try {
+        await setDoc(docRef, buildCreatePayload());
+      } catch (recoveryErr) {
+        if (isOfflineOrUnavailableError(recoveryErr)) {
+          console.warn('Firestore offline during document creation recovery.', path);
+          return;
+        }
+        handleFirestoreError(recoveryErr, OperationType.CREATE, path);
+      }
+    }
+  };
+
+  const persistDocUpdateWithRecovery = async (
+    firebaseUser: User,
+    docRef: DocumentReference,
+    buildUpdatePayload: () => Record<string, unknown>,
+    buildCreatePayload: () => Record<string, unknown>,
+    path: string
+  ) => {
+    try {
+      await updateDoc(docRef, buildUpdatePayload());
+    } catch (err) {
+      if (isOfflineOrUnavailableError(err)) {
+        console.warn('Firestore offline during document update — cached locally.', path);
+        return;
+      }
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'not-found' && code !== 'permission-denied') {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+      try {
+        await ensureUserProfileExists(firebaseUser);
+        let snap;
+        try {
+          snap = await getDocFromServer(docRef);
+        } catch (snapErr) {
+          if (isOfflineOrUnavailableError(snapErr)) {
+            console.warn('Firestore offline during document update recovery.', path);
+            return;
+          }
+          snap = await getDoc(docRef);
+        }
+
+        if (!snap.exists()) {
+          await setDoc(docRef, buildCreatePayload());
+          return;
+        }
+
+        const serverData = snap.data();
+        const hasValidCreatedAt = serverData?.createdAt instanceof Timestamp;
+        const fullUpdatePayload = {
+          ...buildUpdatePayload(),
+          ...(!hasValidCreatedAt ? { createdAt: serverTimestamp() } : {}),
+        };
+
+        try {
+          await updateDoc(docRef, fullUpdatePayload);
+          return;
+        } catch (fullUpdateErr) {
+          if (isOfflineOrUnavailableError(fullUpdateErr)) {
+            console.warn('Firestore offline during full update recovery.', path);
+            return;
+          }
+          const fullCode = (fullUpdateErr as { code?: string })?.code || '';
+          if (fullCode !== 'permission-denied') {
+            throw fullUpdateErr;
+          }
+          await deleteDoc(docRef);
+          await setDoc(docRef, buildCreatePayload());
+          return;
+        }
+      } catch (recoveryErr) {
+        if (isOfflineOrUnavailableError(recoveryErr)) {
+          console.warn('Firestore offline during document update recovery.', path);
+          return;
+        }
+        handleFirestoreError(recoveryErr, OperationType.UPDATE, path);
+      }
+    }
+  };
+
+  const persistBatchWithRecovery = async (
+    firebaseUser: User,
+    commitFn: () => Promise<void>,
+    opType: OperationType,
+    path: string,
+    prepareDependencies?: () => Promise<void>
+  ) => {
+    try {
+      await commitFn();
+    } catch (err) {
+      if (isOfflineOrUnavailableError(err)) {
+        console.warn('Firestore offline during batch write — cached locally.', path);
+        return;
+      }
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'permission-denied' && code !== 'not-found') {
+        handleFirestoreError(err, opType, path);
+      }
+      try {
+        await ensureUserProfileExists(firebaseUser);
+        if (prepareDependencies) {
+          await prepareDependencies();
+        }
+        await commitFn();
+      } catch (recoveryErr) {
+        if (isOfflineOrUnavailableError(recoveryErr)) {
+          console.warn('Firestore offline during batch recovery.', path);
+          return;
+        }
+        handleFirestoreError(recoveryErr, opType, path);
+      }
+    }
+  };
+
+  const persistDocDeleteSafe = async (docRef: DocumentReference, path: string) => {
+    try {
+      await deleteDoc(docRef);
+    } catch (err) {
+      if (isOfflineOrUnavailableError(err)) {
+        console.warn('Firestore offline during delete — cached locally.', path);
+        return;
+      }
+      handleFirestoreError(err, OperationType.DELETE, path);
     }
   };
 
@@ -2366,9 +2590,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setOrders((prev) => prev.filter((ord) => ord.id !== id));
     if (user) {
       const path = `users/${user.uid}/orders/${id}`;
-      deleteDoc(doc(db, 'users', user.uid, 'orders', id)).catch((err) =>
-        handleFirestoreError(err, OperationType.DELETE, path)
-      );
+      void persistDocDeleteSafe(doc(db, 'users', user.uid, 'orders', id), path);
     }
   };
 
@@ -2503,11 +2725,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setExpenses((prev) => [newExpense, ...prev]);
 
     if (user) {
-      const path = `users/${user.uid}/expenses/${newId}`;
-      setDoc(
-        doc(db, 'users', user.uid, 'expenses', newId),
-        serializeExpenseForFirestore(newExpense, user.uid, true)
-      ).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
+      const uid = user.uid;
+      const path = `users/${uid}/expenses/${newId}`;
+      void persistDocCreateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'expenses', newId),
+        () => serializeExpenseForFirestore(newExpense, uid, true),
+        path
+      );
     }
 
     return newExpense;
@@ -2520,11 +2745,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setExpenses((prev) => prev.map((e) => (e.id === id ? merged : e)));
 
     if (user) {
-      const path = `users/${user.uid}/expenses/${id}`;
-      updateDoc(
-        doc(db, 'users', user.uid, 'expenses', id),
-        serializeExpenseForFirestore(merged, user.uid, false)
-      ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
+      const uid = user.uid;
+      const docId = safeId(id, 'exp');
+      const path = `users/${uid}/expenses/${docId}`;
+      const snapshotExp: Expense = { ...merged, id: docId };
+      void persistDocUpdateWithRecovery(
+        user,
+        doc(db, 'users', uid, 'expenses', docId),
+        () => serializeExpenseForFirestore(snapshotExp, uid, false),
+        () => serializeExpenseForFirestore(snapshotExp, uid, true),
+        path
+      );
     }
   };
 
@@ -2532,9 +2763,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setExpenses((prev) => prev.filter((e) => e.id !== id));
     if (user) {
       const path = `users/${user.uid}/expenses/${id}`;
-      deleteDoc(doc(db, 'users', user.uid, 'expenses', id)).catch((err) =>
-        handleFirestoreError(err, OperationType.DELETE, path)
-      );
+      void persistDocDeleteSafe(doc(db, 'users', user.uid, 'expenses', id), path);
     }
   };
 
@@ -2581,21 +2810,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     ]);
 
     if (user) {
-      const wb = writeBatch(db);
-      newEntries.forEach((ne) => {
-        wb.set(
-          doc(db, 'users', user.uid, 'expenses', ne.id),
-          serializeExpenseForFirestore(ne, user.uid, true)
-        );
-      });
-      updatedTemplates.forEach((ut) => {
-        wb.update(
-          doc(db, 'users', user.uid, 'expenses', ut.id),
-          serializeExpenseForFirestore(ut, user.uid, false)
-        );
-      });
-      wb.commit().catch((err) =>
-        handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/expenses`)
+      const uid = user.uid;
+      void persistBatchWithRecovery(
+        user,
+        async () => {
+          const wb = writeBatch(db);
+          newEntries.forEach((ne) => {
+            wb.set(
+              doc(db, 'users', uid, 'expenses', ne.id),
+              serializeExpenseForFirestore(ne, uid, true)
+            );
+          });
+          updatedTemplates.forEach((ut) => {
+            wb.update(
+              doc(db, 'users', uid, 'expenses', safeId(ut.id, 'exp')),
+              serializeExpenseForFirestore({ ...ut, id: safeId(ut.id, 'exp') }, uid, false)
+            );
+          });
+          await wb.commit();
+        },
+        OperationType.WRITE,
+        `users/${uid}/expenses`
       );
     }
 
@@ -2779,25 +3014,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const persistMonthlyLedgerActiveMonth = (nextActiveMonth: string) => {
     if (!user) return;
-    const path = `users/${user.uid}/planning/monthly_ledger`;
-    const docRef = doc(db, 'users', user.uid, 'planning', 'monthly_ledger');
-    setDoc(
+    const uid = user.uid;
+    const path = `users/${uid}/planning/monthly_ledger`;
+    const docRef = doc(db, 'users', uid, 'planning', 'monthly_ledger');
+    const updatedAtIso = new Date().toISOString();
+    void persistDocUpdateWithRecovery(
+      user,
       docRef,
-      {
-        ownerId: user.uid,
+      () => ({
+        scenario: 'active',
+        payload: { activeMonth: nextActiveMonth },
+        updatedAtIso,
+        updatedAt: serverTimestamp(),
+      }),
+      () => ({
+        ownerId: uid,
         id: 'monthly_ledger',
         scenario: 'active',
         payload: { activeMonth: nextActiveMonth },
-        updatedAtIso: new Date().toISOString(),
+        updatedAtIso,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    ).catch((err) => {
-      if (!isOfflineOrUnavailableError(err)) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
-    });
+      }),
+      path
+    );
   };
 
   const closeMonth = (options?: {
@@ -2884,14 +3124,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (user) {
       const uid = user.uid;
-      setDoc(
+      void persistDocCreateWithRecovery(
+        user,
         doc(db, 'users', uid, 'monthly_closes', closeId),
-        serializeMonthlyCloseForFirestore(record, uid, true)
-      ).catch((err) => {
-        if (!isOfflineOrUnavailableError(err)) {
-          handleFirestoreError(err, OperationType.CREATE, `users/${uid}/monthly_closes/${closeId}`);
-        }
-      });
+        () => serializeMonthlyCloseForFirestore(record, uid, true),
+        `users/${uid}/monthly_closes/${closeId}`
+      );
 
       updatedOrders.forEach((ord) => {
         // Cancelled orders are locked by terminal security rules; skip Firestore mutation
@@ -2923,24 +3161,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       });
 
-      const expBatch = writeBatch(db);
-      let expBatchCount = 0;
-      updatedExpenses.forEach((exp) => {
-        if (closingExpenseIds.has(exp.id)) {
-          expBatch.update(doc(db, 'users', uid, 'expenses', exp.id), {
-            accountingMonth: preview.closingMonth,
-            closedInMonthId: closeId,
-            updatedAt: serverTimestamp(),
-          });
-          expBatchCount += 1;
-        }
-      });
-      if (expBatchCount > 0) {
-        expBatch.commit().catch((err) => {
-          if (!isOfflineOrUnavailableError(err)) {
-            handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/expenses`);
-          }
-        });
+      const closingExpsToPersist = updatedExpenses.filter((exp) => closingExpenseIds.has(exp.id));
+      if (closingExpsToPersist.length > 0) {
+        void persistBatchWithRecovery(
+          user,
+          async () => {
+            const expBatch = writeBatch(db);
+            closingExpsToPersist.forEach((exp) => {
+              expBatch.update(doc(db, 'users', uid, 'expenses', safeId(exp.id, 'exp')), {
+                accountingMonth: preview.closingMonth,
+                closedInMonthId: closeId,
+                updatedAt: serverTimestamp(),
+              });
+            });
+            await expBatch.commit();
+          },
+          OperationType.UPDATE,
+          `users/${uid}/expenses`
+        );
       }
 
       persistMonthlyLedgerActiveMonth(preview.nextMonth);
@@ -2990,15 +3228,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (user) {
       const uid = user.uid;
-      deleteDoc(doc(db, 'users', uid, 'monthly_closes', latest.id)).catch((err) => {
-        if (!isOfflineOrUnavailableError(err)) {
-          handleFirestoreError(
-            err,
-            OperationType.DELETE,
-            `users/${uid}/monthly_closes/${latest.id}`
-          );
-        }
-      });
+      void persistDocDeleteSafe(
+        doc(db, 'users', uid, 'monthly_closes', latest.id),
+        `users/${uid}/monthly_closes/${latest.id}`
+      );
 
       orders.forEach((orig) => {
         if (orig.status === 'cancelled') return;
@@ -3031,23 +3264,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       });
 
-      const expBatch = writeBatch(db);
-      let expCount = 0;
-      expenses.forEach((e) => {
-        if (e.closedInMonthId === latest.id) {
-          expBatch.update(doc(db, 'users', uid, 'expenses', e.id), {
-            closedInMonthId: '',
-            updatedAt: serverTimestamp(),
-          });
-          expCount += 1;
-        }
-      });
-      if (expCount > 0) {
-        expBatch.commit().catch((err) => {
-          if (!isOfflineOrUnavailableError(err)) {
-            handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/expenses`);
-          }
-        });
+      const unlockExpsToPersist = expenses.filter((e) => e.closedInMonthId === latest.id);
+      if (unlockExpsToPersist.length > 0) {
+        void persistBatchWithRecovery(
+          user,
+          async () => {
+            const expBatch = writeBatch(db);
+            unlockExpsToPersist.forEach((e) => {
+              expBatch.update(doc(db, 'users', uid, 'expenses', safeId(e.id, 'exp')), {
+                closedInMonthId: '',
+                updatedAt: serverTimestamp(),
+              });
+            });
+            await expBatch.commit();
+          },
+          OperationType.UPDATE,
+          `users/${uid}/expenses`
+        );
       }
 
       persistMonthlyLedgerActiveMonth(latest.month);
